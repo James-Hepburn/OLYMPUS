@@ -12,6 +12,7 @@ final class GameSession: ObservableObject {
     enum Mode {
         case ai (Difficulty)
         case online (MultiplayerManager)
+        case guided
     }
 
     /// A card waiting for a target.
@@ -40,7 +41,9 @@ final class GameSession: ObservableObject {
     @Published private(set) var shieldHits: Set<String> = []
     @Published private(set) var heroHits: [Side: Int] = [:]
 
-    let mode: Mode
+    private(set) var mode: Mode
+    /// How far through the guided match the player is.
+    @Published private(set) var lesson = 0
     let mySide: Side
 
     private var incoming: [Match] = []
@@ -55,7 +58,8 @@ final class GameSession: ObservableObject {
 
     // MARK: Lifecycle
 
-    init (mode: Mode) {
+    /// `position` starts a match part-way through. Used for the store screenshots.
+    init (mode: Mode, position: Match? = nil) {
         self.mode = mode
         switch mode {
         case .ai (let difficulty):
@@ -64,9 +68,16 @@ final class GameSession: ObservableObject {
         case .online (let manager):
             mySide = manager.mySide
             match = manager.latest ?? Match ()
+        case .guided:
+            mySide = .one
+            match = Guide.newMatch ()
         }
+        if let position { match = position }
         connect ()
     }
+
+    /// Cleaning up on the main actor, the compiler's default here, can crash on iOS 26.3.
+    nonisolated deinit {}
 
     /// Easier opponents let you go first. Against the God it's a coin toss.
     private static func newMatch (_ difficulty: Difficulty) -> Match {
@@ -108,6 +119,12 @@ final class GameSession: ObservableObject {
         start ()
     }
 
+    /// Follows the guided match with one against the easiest opponent.
+    func playForReal () {
+        mode = .ai (.mortal)
+        restart ()
+    }
+
     /// Stops all pending work. Quitting an online match forfeits it.
     func quit () {
         stop ()
@@ -121,11 +138,46 @@ final class GameSession: ObservableObject {
         isBusy = false
     }
 
+    // MARK: Guided match
+
+    /// What the guide says now, or `nil` outside the guided match.
+    var guideText: String? {
+        guard case .guided = mode else { return nil }
+        guard match.winner == nil else { return "" }
+        return isMyTurn && !isBusy ? Guide.steps [lesson].text : (isMyTurn ? "" : "The Mortal's turn…")
+    }
+
+    /// The only move the guide accepts, or `nil` when anything goes.
+    private var goal: Guide.Goal? {
+        guard case .guided = mode, Guide.steps.indices.contains (lesson) else { return nil }
+        return Guide.steps [lesson].goal
+    }
+
+    /// `true` if `card` is what the guide wants played or used to attack.
+    private func isWanted (_ card: Card, toAttack: Bool) -> Bool {
+        switch goal {
+        case nil:                    return true
+        case .play (let name, _):    return !toAttack && name == card.name
+        case .attack (let name, _):  return toAttack && name == card.name
+        case .endTurn:               return false
+        }
+    }
+
+    /// `true` if the guide wants this target. `nil` is the enemy hero.
+    private func isWantedTarget (_ name: String?) -> Bool {
+        switch goal {
+        case nil: return true
+        case .play (_, let target), .attack (_, let target): return target == name
+        case .endTurn: return false
+        }
+    }
+
     // MARK: Taps
 
     func tapHand (_ card: Card) {
         guard canAct else { return }
         if pending != nil { clearSelection (); return }
+        guard isWanted (card, toAttack: false) else { refuse (""); return }
         attackerID = nil
         guard selectedCardID == card.id else {
             selectedCardID = card.id
@@ -155,7 +207,7 @@ final class GameSession: ObservableObject {
         if side == mySide {
             selectedCardID = nil
             if attackerID == card.id { attackerID = nil }
-            else if card.canAttack { attackerID = card.id; Feedback.shared.play (.tap) }
+            else if mayAttack (card) { attackerID = card.id; Feedback.shared.play (.tap) }
             else { refuse ("\(card.name) can't attack this turn.") }
         } else if let attackerID {
             if isTarget (card, side: side) { perform (.attack (attackerID: attackerID, target: .creature (card.id))) }
@@ -180,6 +232,7 @@ final class GameSession: ObservableObject {
 
     func endTurn () {
         guard canAct else { return }
+        guard goal == nil || goal == .endTurn else { refuse (""); return }
         perform (.endTurn)
     }
 
@@ -191,8 +244,10 @@ final class GameSession: ObservableObject {
 
     // MARK: Highlights
 
+    func mayAttack (_ card: Card) -> Bool { card.canAttack && isWanted (card, toAttack: true) }
+
     func isTarget (_ card: Card, side: Side) -> Bool {
-        guard canAct else { return false }
+        guard canAct, isWantedTarget (card.name) else { return false }
         if let pending {
             switch pending.requirement {
             case .friendlyCreature: return side == mySide
@@ -205,20 +260,20 @@ final class GameSession: ObservableObject {
     }
 
     var isHeroTarget: Bool {
-        guard canAct else { return false }
+        guard canAct, isWantedTarget (nil) else { return false }
         if let pending { if case .enemyAny = pending.requirement { return true }; return false }
         guard let attackerID else { return false }
         return match.attackTargets (for: attackerID, side: mySide).contains (.hero)
     }
 
     func isPlayable (_ card: Card) -> Bool {
-        guard canAct else { return false }
+        guard canAct, isWanted (card, toAttack: false) else { return false }
         if case .blocked = match.requirement (for: card, side: mySide) { return false }
         return true
     }
 
     /// `true` when there is nothing useful left to do, so End Turn can stand out.
-    var hasNoMoves: Bool { canAct && match.legalActions () == [.endTurn] }
+    var hasNoMoves: Bool { canAct && (goal == .endTurn || match.legalActions () == [.endTurn]) }
 
     /// What to do next, in a few words.
     var hint: String {
@@ -236,6 +291,7 @@ final class GameSession: ObservableObject {
         if let id = selectedCardID, let card = me.hand.first (where: { $0.id == id }) {
             return isPlayable (card) ? "Tap again to play" : "Can't be played right now"
         }
+        if goal != nil { return "" }
         if me.hand.contains (where: isPlayable) { return "Tap a glowing card to play it" }
         if me.board.contains (where: \.canAttack) { return "Tap a glowing creature to attack" }
         return "Nothing left to do. End your turn."
@@ -246,6 +302,7 @@ final class GameSession: ObservableObject {
     private func perform (_ action: GameAction) {
         var next = match
         guard next.apply (action) else { refuse ("That isn't allowed."); return }
+        if goal != nil && lesson < Guide.steps.count - 1 { lesson += 1 }
         clearSelection ()
         if case .online (let manager) = mode { manager.send (next) }
         incoming.append (next)
@@ -274,6 +331,11 @@ final class GameSession: ObservableObject {
                     guard !Task.isCancelled else { return }
                     var next = position
                     if !next.apply (action) { next.apply (.endTurn) }
+                    self.incoming.append (next)
+                } else if case .guided = self.mode, self.match.active != self.mySide, self.match.winner == nil {
+                    guard await self.pause (0.7) else { return }
+                    var next = self.match
+                    next.apply (Guide.opponentAction (in: next))
                     self.incoming.append (next)
                 } else {
                     break
@@ -346,7 +408,7 @@ final class GameSession: ObservableObject {
         guard !hasRecordedResult else { return }
         hasRecordedResult = true
         clearSelection ()
-        PlayerStats.record (won: won)
+        if case .guided = mode {} else { PlayerStats.record (won: won) }
         Feedback.shared.play (won ? .win : .lose)
     }
 

@@ -1,56 +1,59 @@
 import Foundation
 import Combine
 
-// MARK: - Room
+// MARK: - MatchLink
 
-/// A lobby entry: someone waiting for an opponent.
-nonisolated struct Room: Equatable {
-    var id: String
-    var version: Int
-    var isPrivate: Bool
-    /// Seconds since 1970, from the host's clock.
-    var createdAt: Double
-    /// Set by whoever claims the room.
-    var guest: String?
+/// A direct connection to one other player. `GameCenterLink` is the real one; tests use
+/// an in-memory version. A link is used for one search and then thrown away.
+@MainActor
+protocol MatchLink: AnyObject {
+    /// The opponent is reachable. Called again after a dropped connection comes back.
+    var onConnected: (() -> Void)? { get set }
+    var onDisconnected: (() -> Void)? { get set }
+    var onData: ((Data) -> Void)? { get set }
+    var onFailed: ((String) -> Void)? { get set }
+
+    var opponentName: String? { get }
+    /// `false` when this device itself has no network.
+    var isOnline: Bool { get }
+
+    /// Looks for a player searching in the same group.
+    func search (group: Int)
+    func send (_ data: Data)
+    func close ()
 }
 
-// MARK: - MatchTransport
+// MARK: - Message
 
-/// The network operations online play needs. `FirebaseTransport` is the real one;
-/// tests use an in-memory version. All callbacks arrive on the main actor.
-@MainActor
-protocol MatchTransport: AnyObject {
-    func fetchRooms (_ done: @escaping @MainActor (Result<[Room], Error>) -> Void)
-    /// Publishes a room that removes itself if this device disconnects.
-    func createRoom (_ room: Room, _ done: @escaping @MainActor (Error?) -> Void)
-    /// Atomically claims a room. Exactly one guest can succeed.
-    func claimRoom (_ id: String, guest: String, _ done: @escaping @MainActor (Bool) -> Void)
-    func observeRoom (_ id: String, _ onChange: @escaping @MainActor (Room?) -> Void)
-    func stopObservingRoom (_ id: String)
-    func removeRoom (_ id: String)
+/// Everything the two devices say to each other.
+nonisolated enum Message: Codable {
+    /// Sent until the match starts. The lower id deals.
+    case hello (id: String, version: Int)
+    case match (Match)
+    case forfeit (Side)
 
-    func publish (_ match: Match, room: String)
-    func observeMatch (_ id: String, _ onChange: @escaping @MainActor (Match) -> Void)
-    func observeForfeit (_ id: String, _ onChange: @escaping @MainActor (Side) -> Void)
-    func setForfeit (_ side: Side, room: String)
-    /// Asks the server to record a forfeit for `side` if this device disconnects.
-    func armForfeit (_ side: Side, room: String)
-    func disarmForfeit (room: String)
-    func stopObservingMatch (_ id: String)
-    func removeMatch (_ id: String)
+    var data: Data? {
+        guard let json = try? JSONEncoder ().encode (self) else { return nil }
+        // A full match is about 20 KB of JSON and shrinks well. Game Center allows 87 KB.
+        return try? (json as NSData).compressed (using: .zlib) as Data
+    }
+
+    init? (_ data: Data) {
+        guard let json = try? (data as NSData).decompressed (using: .zlib) as Data,
+              let message = try? JSONDecoder ().decode (Message.self, from: json) else { return nil }
+        self = message
+    }
 }
 
 // MARK: - MultiplayerManager
 
-/// Finds an opponent and keeps two devices in step.
+/// Finds an opponent and keeps two devices in step. There is no server: the devices talk
+/// to each other through Game Center.
 ///
-/// 1. A host puts a room in the lobby and watches it.
-/// 2. A guest claims the room in a transaction, so two guests can't share it.
-/// 3. The host sees the claim, deals the match and publishes it. This also proves the
-///    host is still there. If nothing arrives, the guest moves on.
-/// 4. The active player applies each action locally and publishes the result.
-///
-/// Forfeits live in their own field, so a late move can never overwrite one.
+/// 1. Both devices search in the same group: everyone's, or one made from a friend's code.
+/// 2. Once connected, both say hello. The lower id deals the match and sends it.
+/// 3. The active player applies each action locally and sends the result.
+/// 4. After a dropped connection, both send their latest state. The newer one wins.
 @MainActor
 final class MultiplayerManager: ObservableObject {
 
@@ -59,23 +62,30 @@ final class MultiplayerManager: ObservableObject {
         case searching
         /// Waiting for a friend to enter `code`.
         case hosting (code: String)
-        case joining
+        case joining (code: String)
         case matched
         case failed (String)
     }
 
     nonisolated struct Timing {
-        var hostReply = 10.0
-        var rescan = 6.0
+        var hello = 1.0
+        /// How long a new opponent has to answer before the search starts again.
+        var handshake = 15.0
+        /// How long a friend's code is tried before giving up.
+        var join = 45.0
         var turn = 90.0
         /// Extra time before an opponent who has stopped responding forfeits.
         var grace = 30.0
-        var cleanup = 5.0
+        var reconnect = 25.0
+        /// Time for the last message to arrive before the connection closes.
+        var close = 2.0
     }
 
     @Published private(set) var state: State = .idle
     /// When the current turn runs out.
     @Published private(set) var turnDeadline: Date?
+    /// When the match ends unless the connection comes back.
+    @Published private(set) var reconnectDeadline: Date?
 
     /// Called for every match update that came from the other device.
     var onRemoteMatch: ((Match) -> Void)?
@@ -84,31 +94,36 @@ final class MultiplayerManager: ObservableObject {
 
     private(set) var mySide: Side = .one
     private(set) var latest: Match?
+    var opponentName: String? { link?.opponentName }
 
-    private let transport: MatchTransport
+    private let makeLink: @MainActor () -> MatchLink
     private let timing: Timing
-    private let myID = UUID ().uuidString
-    /// Rooms whose host never answered. Not tried again this session.
-    private var deadRooms: Set<String> = []
-    private var myRoom: Room?
-    private var roomID: String?
-    private var waitTask: Task<Void, Never>?
+    private var link: MatchLink?
+    private var myID = ""
+    private var group = 0
+    private var helloTask: Task<Void, Never>?
+    private var joinTask: Task<Void, Never>?
     private var clockTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var awayTask: Task<Void, Never>?
     private var clockTurn = ""
-    /// Changes whenever a search starts or stops, so late callbacks can be ignored.
-    private var attempt = 0
+    /// This player left the app during the current interruption.
+    private var didLeaveApp = false
 
-    init (transport: MatchTransport, timing: Timing = Timing ()) {
-        self.transport = transport
+    init (timing: Timing = Timing (), makeLink: @escaping @MainActor () -> MatchLink) {
         self.timing = timing
+        self.makeLink = makeLink
     }
+
+    /// Cleaning up on the main actor, the compiler's default in the app, can crash on iOS 26.3.
+    nonisolated deinit {}
 
     // MARK: Matchmaking
 
     func findMatch () {
         reset ()
         state = .searching
-        search ()
+        search (group: Self.group (for: nil))
     }
 
     func hostPrivate () {
@@ -116,17 +131,27 @@ final class MultiplayerManager: ObservableObject {
         // No 0/O or 1/I/L: codes get read out loud.
         let code = String ((0..<5).map { _ in "ABCDEFGHJKMNPQRSTUVWXYZ23456789".randomElement ()! })
         state = .hosting (code: code)
-        host (Room (id: code, version: Match.version, isPrivate: true, createdAt: Date ().timeIntervalSince1970))
+        search (group: Self.group (for: code))
     }
 
     func joinPrivate (code: String) {
         reset ()
-        let id = String (code.uppercased ().filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
-        guard id.count == 5 else { state = .failed ("Codes have 5 letters or numbers."); return }
-        state = .joining
-        claim (id, orElse: { [weak self] in
-            self?.state = .failed ("No game found with code \(id). Check the code and that your friend is still waiting.")
-        })
+        let code = String (code.uppercased ().filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
+        guard code.count == 5 else { state = .failed ("Codes have 5 letters or numbers."); return }
+        state = .joining (code: code)
+        search (group: Self.group (for: code))
+        joinTask = after (timing.join) {
+            $0.fail ("No answer for code \(code). Check the code, and that your friend still has it on screen.")
+        }
+    }
+
+    /// Players only meet inside the same group. The group includes the rules version, so
+    /// different versions of the app never meet.
+    nonisolated static func group (for code: String?) -> Int {
+        guard let code else { return Match.version }
+        // FNV-1a, because Swift's own hashes differ between devices.
+        let hash = "\(Match.version)-\(code)".utf8.reduce (UInt32 (2_166_136_261)) { ($0 ^ UInt32 ($1)) &* 16_777_619 }
+        return 1_000 + Int (hash % 2_000_000_000)
     }
 
     /// Stops searching or waiting. Does nothing to a match in progress.
@@ -135,163 +160,175 @@ final class MultiplayerManager: ObservableObject {
         reset ()
     }
 
+    /// Call when the player leaves the app. iOS drops the connection while it's in the background.
+    func didEnterBackground () {
+        if latest != nil { awayTask?.cancel (); didLeaveApp = true }
+        else if state == .searching { cancelSearch () }
+    }
+
+    /// Call when the player returns.
+    func willEnterForeground () {
+        // People leave the app to send their code, which stalls the search.
+        if case .hosting = state { search (group: group) }
+        // A drop caused by leaving can be noticed a moment after coming back.
+        guard latest != nil else { return }
+        awayTask = after (10) { if $0.reconnectDeadline == nil { $0.didLeaveApp = false } }
+    }
+
     private func reset () {
-        attempt += 1
-        waitTask?.cancel ()
-        clockTask?.cancel ()
+        [helloTask, joinTask, clockTask, reconnectTask, awayTask].forEach { $0?.cancel () }
         turnDeadline = nil
+        reconnectDeadline = nil
         clockTurn = ""
-        closeMyRoom ()
-        if let roomID {
-            transport.stopObservingMatch (roomID)
-            transport.disarmForfeit (room: roomID)
-        }
-        roomID = nil
+        didLeaveApp = false
+        drop ()
         latest = nil
         state = .idle
     }
 
-    private func search () {
-        let attempt = attempt
-        transport.fetchRooms { [weak self] result in
-            guard let self, attempt == self.attempt else { return }
-            switch result {
-            case .failure (let error):
-                self.state = .failed (error.localizedDescription)
-            case .success (let rooms):
-                if let room = self.bestRoom (in: rooms) {
-                    self.claim (room.id, orElse: { [weak self] in
-                        self?.deadRooms.insert (room.id)
-                        self?.search ()
-                    })
-                } else if self.myRoom == nil {
-                    self.host (Room (id: UUID ().uuidString, version: Match.version, isPrivate: false, createdAt: Date ().timeIntervalSince1970))
-                } else {
-                    self.rescanLater ()
-                }
-            }
+    private func fail (_ reason: String) {
+        reset ()
+        state = .failed (reason)
+    }
+
+    /// Forgets the current link. A link to an opponent stays open briefly so a last
+    /// message can arrive.
+    private func drop () {
+        guard let old = link else { return }
+        link = nil
+        old.onConnected = nil; old.onDisconnected = nil; old.onData = nil; old.onFailed = nil
+        guard latest != nil else { old.close (); return }
+        let delay = timing.close
+        Task { @MainActor in
+            try? await Task.sleep (for: .seconds (delay))
+            old.close ()
         }
     }
 
-    private func bestRoom (in rooms: [Room]) -> Room? {
-        rooms.filter { room in
-            guard room.version == Match.version, !room.isPrivate, room.guest == nil,
-                  !deadRooms.contains (room.id), room.id != myRoom?.id else { return false }
-            // Two people who search at the same moment both end up hosting. Only the
-            // newer host moves, so they can't swap places forever.
-            guard let mine = myRoom else { return true }
-            return (room.createdAt, room.id) < (mine.createdAt, mine.id)
-        }.min { $0.createdAt < $1.createdAt }
+    private func search (group: Int) {
+        helloTask?.cancel ()
+        drop ()
+        self.group = group
+        myID = UUID ().uuidString
+        let link = makeLink ()
+        self.link = link
+        link.onConnected    = { [weak self] in self?.connected () }
+        link.onDisconnected = { [weak self] in self?.disconnected () }
+        link.onData         = { [weak self] in if let message = Message ($0) { self?.receive (message) } }
+        link.onFailed       = { [weak self] reason in
+            guard let self else { return }
+            if self.latest == nil { self.fail (reason) } else { self.disconnected () }
+        }
+        link.search (group: group)
     }
 
-    private func rescanLater () {
-        after (timing.rescan) { $0.search () }
-    }
+    // MARK: Connection
 
-    // MARK: Hosting
-
-    private func host (_ room: Room) {
-        let attempt = attempt
-        myRoom = room
-        transport.createRoom (room) { [weak self] error in
-            guard let self, attempt == self.attempt, self.myRoom == room else { return }
-            if let error { self.myRoom = nil; self.state = .failed (error.localizedDescription); return }
-            self.transport.observeRoom (room.id) { [weak self] current in
-                guard let self, attempt == self.attempt, self.myRoom?.id == room.id else { return }
-                if let current {
-                    if current.guest != nil { self.beginAsHost (room) }
-                } else {
-                    // Version 2 of the app joins by deleting the room. It can't play by
-                    // these rules, so put up a new room and keep waiting.
-                    self.closeMyRoom ()
-                    self.host (Room (id: room.isPrivate ? room.id : UUID ().uuidString, version: room.version,
-                                     isPrivate: room.isPrivate, createdAt: room.createdAt))
-                }
+    private func connected () {
+        guard latest == nil else {
+            reconnectTask?.cancel ()
+            reconnectDeadline = nil
+            didLeaveApp = false
+            sendLatest ()
+            return
+        }
+        helloTask?.cancel ()
+        let tries = max (1, Int (timing.handshake / timing.hello)), pause = timing.hello
+        helloTask = Task { [weak self] in
+            for _ in 0..<tries {
+                guard !Task.isCancelled, let self, self.latest == nil else { return }
+                self.post (.hello (id: self.myID, version: Match.version))
+                try? await Task.sleep (for: .seconds (pause))
             }
-            if !room.isPrivate { self.rescanLater () }
+            guard !Task.isCancelled, let self, self.latest == nil else { return }
+            self.search (group: self.group)
         }
     }
 
-    private func closeMyRoom () {
-        guard let room = myRoom else { return }
-        myRoom = nil
-        transport.stopObservingRoom (room.id)
-        transport.removeRoom (room.id)
-    }
-
-    private func beginAsHost (_ room: Room) {
-        waitTask?.cancel ()
-        closeMyRoom ()
-        let match = Match (first: Bool.random () ? .one : .two)
-        transport.publish (match, room: room.id)
-        begin (match, room: room.id, side: .one)
-    }
-
-    // MARK: Joining
-
-    private func claim (_ id: String, orElse giveUp: @escaping @MainActor () -> Void) {
-        let attempt = attempt
-        transport.claimRoom (id, guest: myID) { [weak self] claimed in
-            guard let self, attempt == self.attempt else { return }
-            guard claimed else { giveUp (); return }
-            // If someone just claimed *our* room they'll time out and search again.
-            self.closeMyRoom ()
-            self.transport.observeMatch (id) { [weak self] match in
-                guard let self, attempt == self.attempt, self.latest == nil else { return }
-                self.waitTask?.cancel ()
-                self.begin (match, room: id, side: .two)
-            }
-            self.after (self.timing.hostReply) {
-                $0.transport.stopObservingMatch (id)
-                $0.transport.removeRoom (id)
-                giveUp ()
-            }
+    private func disconnected () {
+        guard let match = latest else {
+            // Lost them before the match began. Look for someone else.
+            search (group: group)
+            return
         }
+        guard match.winner == nil, reconnectDeadline == nil else { return }
+        reconnectDeadline = Date ().addingTimeInterval (timing.reconnect)
+        reconnectTask?.cancel ()
+        reconnectTask = after (timing.reconnect) { me in
+            me.reconnectDeadline = nil
+            // Whoever dropped out loses. Both devices reach the same answer on their own.
+            let mine = me.didLeaveApp || me.link?.isOnline == false
+            me.end (forfeitedBy: mine ? me.mySide : me.mySide.other)
+        }
+    }
+
+    private func receive (_ message: Message) {
+        switch message {
+        case .hello (let id, let version):
+            guard version == Match.version, id != myID else { return }
+            if latest != nil {
+                // Our opening deal went missing.
+                if latest?.sequence == 0 && mySide == .one { sendLatest () }
+            } else if myID < id {
+                begin (Match (first: Bool.random () ? .one : .two), side: .one)
+                sendLatest ()
+            }
+        case .match (let match):
+            guard match.version == Match.version else { return }
+            guard let latest else { begin (match, side: .two); return }
+            guard latest.winner == nil, match.sequence > latest.sequence else { return }
+            accept (match)
+        case .forfeit (let side):
+            end (forfeitedBy: side)
+        }
+    }
+
+    private func post (_ message: Message) {
+        if let data = message.data { link?.send (data) }
+    }
+
+    private func sendLatest () {
+        if let latest { post (.match (latest)) }
     }
 
     // MARK: Playing
 
-    private func begin (_ match: Match, room: String, side: Side) {
-        attempt += 1
-        roomID = room
+    private func begin (_ match: Match, side: Side) {
+        helloTask?.cancel ()
+        joinTask?.cancel ()
         mySide = side
         latest = match
-        transport.stopObservingMatch (room)
-        transport.armForfeit (side, room: room)
         state = .matched
         restartClock ()
-
-        transport.observeMatch (room) { [weak self] match in
-            guard let self, self.roomID == room, let latest = self.latest,
-                  latest.winner == nil, match.sequence > latest.sequence else { return }
-            self.receive (match)
-        }
-        transport.observeForfeit (room) { [weak self] side in
-            guard let self, self.roomID == room, var match = self.latest, match.winner == nil else { return }
-            match.forfeit (by: side)
-            self.receive (match)
-        }
     }
 
-    private func receive (_ match: Match) {
+    /// Takes over a state that wasn't produced by this player's own action.
+    private func accept (_ match: Match) {
         latest = match
         settle ()
         onRemoteMatch? (match)
     }
 
-    /// Publishes the result of a local action.
+    private func end (forfeitedBy side: Side) {
+        guard var match = latest, match.winner == nil else { return }
+        match.forfeit (by: side)
+        accept (match)
+    }
+
+    /// Sends the result of a local action.
     func send (_ match: Match) {
-        guard let roomID else { return }
+        guard latest?.winner == nil else { return }
         latest = match
-        transport.publish (match, room: roomID)
+        sendLatest ()
         settle ()
     }
 
     private func settle () {
         if latest?.winner != nil {
             clockTask?.cancel ()
+            reconnectTask?.cancel ()
             turnDeadline = nil
-            if let roomID { transport.disarmForfeit (room: roomID) }
+            reconnectDeadline = nil
         } else {
             restartClock ()
         }
@@ -299,18 +336,8 @@ final class MultiplayerManager: ObservableObject {
 
     /// Leaves the match, forfeiting if it isn't over.
     func leave () {
-        guard let id = roomID, let match = latest else { cancelSearch (); return }
-        if match.winner == nil { transport.setForfeit (mySide, room: id) }
-        let transport = transport, delay = timing.cleanup, finished = match.winner != nil
+        if let latest, latest.winner == nil { post (.forfeit (mySide)) }
         reset ()
-        // Give the other device time to read the ending before deleting it. After a
-        // forfeit the opponent does the deleting when they leave.
-        if finished {
-            Task { @MainActor in
-                try? await Task.sleep (for: .seconds (delay))
-                transport.removeMatch (id)
-            }
-        }
     }
 
     // MARK: Turn clock
@@ -324,21 +351,19 @@ final class MultiplayerManager: ObservableObject {
         clockTask?.cancel ()
         turnDeadline = Date ().addingTimeInterval (timing.turn)
         let mine = match.active == mySide
-        let seconds = mine ? timing.turn : timing.turn + timing.grace
-        clockTask = Task { [weak self] in
-            try? await Task.sleep (for: .seconds (seconds))
-            guard !Task.isCancelled, let self, let roomID = self.roomID else { return }
-            if mine { self.onTurnExpired? () }
-            else    { self.transport.setForfeit (self.mySide.other, room: roomID) }
+        clockTask = after (mine ? timing.turn : timing.turn + timing.grace) { me in
+            if mine { me.onTurnExpired? () }
+            else {
+                me.post (.forfeit (me.mySide.other))
+                me.end (forfeitedBy: me.mySide.other)
+            }
         }
     }
 
-    private func after (_ seconds: Double, _ work: @escaping @MainActor (MultiplayerManager) -> Void) {
-        let attempt = attempt
-        waitTask?.cancel ()
-        waitTask = Task { [weak self] in
+    private func after (_ seconds: Double, _ work: @escaping @MainActor (MultiplayerManager) -> Void) -> Task<Void, Never> {
+        Task { [weak self] in
             try? await Task.sleep (for: .seconds (seconds))
-            guard !Task.isCancelled, let self, attempt == self.attempt else { return }
+            guard !Task.isCancelled, let self else { return }
             work (self)
         }
     }

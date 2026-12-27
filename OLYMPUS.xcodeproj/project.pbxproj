@@ -6,19 +6,30 @@
 	objectVersion = 77;
 	objects = {
 
-/* Begin PBXBuildFile section */
-		2C81C72F2F54CC9900F27413 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2C81C72E2F54CC9900F27413 /* FirebaseCore */; };
-		2C81C7312F54CC9900F27413 /* FirebaseDatabase in Frameworks */ = {isa = PBXBuildFile; productRef = 2C81C7302F54CC9900F27413 /* FirebaseDatabase */; };
-/* End PBXBuildFile section */
+/* Begin PBXContainerItemProxy section */
+		BB000000000000000000001A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2C81C7092F515EA400F27413 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2C81C7102F515EA400F27413;
+			remoteInfo = OLYMPUS;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		2C81C7112F515EA400F27413 /* OLYMPUS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OLYMPUS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000000000000000000010 /* OLYMPUSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OLYMPUSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		2C81C7132F515EA400F27413 /* OLYMPUS */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = OLYMPUS;
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000011 /* OLYMPUSUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = OLYMPUSUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -28,8 +39,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				2C81C7312F54CC9900F27413 /* FirebaseDatabase in Frameworks */,
-				2C81C72F2F54CC9900F27413 /* FirebaseCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -40,6 +49,7 @@
 			isa = PBXGroup;
 			children = (
 				2C81C7132F515EA400F27413 /* OLYMPUS */,
+				BB0000000000000000000011 /* OLYMPUSUITests */,
 				2C81C7122F515EA400F27413 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -48,6 +58,7 @@
 			isa = PBXGroup;
 			children = (
 				2C81C7112F515EA400F27413 /* OLYMPUS.app */,
+				BB0000000000000000000010 /* OLYMPUSUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -72,12 +83,29 @@
 			);
 			name = OLYMPUS;
 			packageProductDependencies = (
-				2C81C72E2F54CC9900F27413 /* FirebaseCore */,
-				2C81C7302F54CC9900F27413 /* FirebaseDatabase */,
 			);
 			productName = OLYMPUS;
 			productReference = 2C81C7112F515EA400F27413 /* OLYMPUS.app */;
 			productType = "com.apple.product-type.application";
+		};
+		BB0000000000000000000012 /* OLYMPUSUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB0000000000000000000016 /* Build configuration list for PBXNativeTarget "OLYMPUSUITests" */;
+			buildPhases = (
+				BB0000000000000000000013 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BB000000000000000000001B /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				BB0000000000000000000011 /* OLYMPUSUITests */,
+			);
+			name = OLYMPUSUITests;
+			productName = OLYMPUSUITests;
+			productReference = BB0000000000000000000010 /* OLYMPUSUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
 
@@ -103,15 +131,13 @@
 			);
 			mainGroup = 2C81C7082F515EA400F27413;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (
-				2C81C72D2F54CC9900F27413 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
-			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 2C81C7122F515EA400F27413 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				2C81C7102F515EA400F27413 /* OLYMPUS */,
+				BB0000000000000000000012 /* OLYMPUSUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -134,7 +160,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BB0000000000000000000013 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		BB000000000000000000001B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2C81C7102F515EA400F27413 /* OLYMPUS */;
+			targetProxy = BB000000000000000000001A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		2C81C71A2F515EA700F27413 /* Debug */ = {
@@ -263,8 +304,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = OLYMPUS/OLYMPUS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = 84CRSR6T78;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -279,7 +321,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = emre.OLYMPUS;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -301,8 +343,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = OLYMPUS/OLYMPUS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = 84CRSR6T78;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -317,7 +360,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = emre.OLYMPUS;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -331,6 +374,40 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		BB0000000000000000000014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 84CRSR6T78;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = emre.OLYMPUSUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = OLYMPUS;
+			};
+			name = Debug;
+		};
+		BB0000000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 84CRSR6T78;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = emre.OLYMPUSUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = OLYMPUS;
 			};
 			name = Release;
 		};
@@ -355,31 +432,17 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		BB0000000000000000000016 /* Build configuration list for PBXNativeTarget "OLYMPUSUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BB0000000000000000000014 /* Debug */,
+				BB0000000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		2C81C72D2F54CC9900F27413 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 12.10.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		2C81C72E2F54CC9900F27413 /* FirebaseCore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 2C81C72D2F54CC9900F27413 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseCore;
-		};
-		2C81C7302F54CC9900F27413 /* FirebaseDatabase */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 2C81C72D2F54CC9900F27413 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseDatabase;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 2C81C7092F515EA400F27413 /* Project object */;
 }

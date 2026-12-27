@@ -2,28 +2,62 @@ import SwiftUI
 
 // MARK: - OnlineLobbyView
 
-/// Finds an online opponent, then shows the board.
+/// Signs in to Game Center, finds an opponent, then shows the board.
 struct OnlineLobbyView: View {
+    @ObservedObject private var gameCenter = GameCenter.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var isShowingHelp = false
 
     var body: some View {
-        if FirebaseTransport.isAvailable {
+        if gameCenter.status == .signedIn {
             Lobby ()
         } else {
             ZStack {
                 Backdrop (name: "menu_bg", dim: 0.4)
                 VStack (spacing: 16) {
-                    Text ("Online play isn't available in this build.").foregroundStyle (.white).multilineTextAlignment (.center)
-                    Button ("Back") { dismiss () }.buttonStyle (OlympusButtonStyle ())
+                    switch gameCenter.status {
+                    case .restricted:
+                        message ("Online play is turned off for this Game Center account.")
+                    case .signedOut:
+                        LobbyTitle (text: "Play Online")
+                        message (isShowingHelp ? "Check your internet connection. Then open the Settings app, find Game Center, and sign in there."
+                                               : "Sign in to Game Center to play other people. It's free.")
+                        if !isShowingHelp {
+                            Button ("Sign In") { isShowingHelp = !gameCenter.signIn () }
+                                .buttonStyle (OlympusButtonStyle (prominent: true))
+                        }
+                    default:
+                        LobbyTitle (text: "Connecting to Game Center…")
+                        ProgressView ().controlSize (.large).tint (.gold)
+                    }
+                    Button ("Back") { dismiss () }
                 }
+                .buttonStyle (OlympusButtonStyle ())
                 .olympusPanel ()
             }
+            .preferredColorScheme (.dark)
+            .onAppear { gameCenter.start () }
         }
+    }
+
+    private func message (_ text: String) -> some View {
+        Text (text).foregroundStyle (.white.opacity (0.85)).multilineTextAlignment (.center)
+    }
+}
+
+private struct LobbyTitle: View {
+    let text: String
+
+    var body: some View {
+        Text (text)
+            .font (.system (size: 24, weight: .black, design: .serif))
+            .foregroundStyle (Color.gold)
+            .multilineTextAlignment (.center)
     }
 }
 
 private struct Lobby: View {
-    @StateObject private var manager = MultiplayerManager (transport: FirebaseTransport ())
+    @StateObject private var manager = MultiplayerManager { GameCenterLink () }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var code = ""
@@ -32,6 +66,13 @@ private struct Lobby: View {
     @State private var isPlayingAI = false
 
     var body: some View {
+        screen.onChange (of: scenePhase) { _, phase in
+            if phase == .background { manager.didEnterBackground () }
+            if phase == .active { manager.willEnterForeground () }
+        }
+    }
+
+    @ViewBuilder private var screen: some View {
         if manager.state == .matched {
             GameBoardView (mode: .online (manager))
         } else if isPlayingAI {
@@ -44,11 +85,6 @@ private struct Lobby: View {
                     .olympusPanel ()
             }
             .preferredColorScheme (.dark)
-            .onChange (of: scenePhase) { _, phase in
-                // Don't match a player who has left the app. (A private room stays up,
-                // because hosts leave the app to send the code.)
-                if phase == .background && manager.state == .searching { manager.cancelSearch () }
-            }
         }
     }
 
@@ -107,8 +143,8 @@ private struct Lobby: View {
                 .buttonStyle (OlympusButtonStyle (prominent: true))
             Button ("Cancel") { manager.cancelSearch () }
 
-        case .joining:
-            title ("Joining…")
+        case .joining (let code):
+            title ("Joining \(code)…")
             ProgressView ().controlSize (.large).tint (.gold)
             Button ("Cancel") { manager.cancelSearch () }
 
@@ -122,10 +158,5 @@ private struct Lobby: View {
         }
     }
 
-    private func title (_ text: String) -> some View {
-        Text (text)
-            .font (.system (size: 24, weight: .black, design: .serif))
-            .foregroundStyle (Color.gold)
-            .multilineTextAlignment (.center)
-    }
+    private func title (_ text: String) -> some View { LobbyTitle (text: text) }
 }

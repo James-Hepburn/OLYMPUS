@@ -9,7 +9,7 @@ import Foundation
 /// card type in the future requires changes in only one place.
 ///
 /// Conforms to `Codable` so that `Card` values (which embed a `CardType`) can
-/// be serialised to JSON for Firebase multiplayer sync and local persistence.
+/// be serialised to JSON for online play and local persistence.
 /// Conforms to `RawRepresentable` (via `String`) so the encoded value is a
 /// human-readable string rather than an opaque integer.
 nonisolated enum CardType: String, Codable, CaseIterable {

@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var isChoosingDifficulty = false
     @State private var difficulty: Difficulty?
     @State private var isOnline = false
+    @State private var isGuided = false
     @State private var isShowingSettings = false
     @State private var stats = PlayerStats.current
     @AppStorage("hasSeenGuide") private var hasSeenGuide = false
@@ -25,16 +26,9 @@ struct ContentView: View {
                     Text (record).font (.subheadline.weight (.semibold)).foregroundStyle (.white.opacity (0.85))
                     Spacer ()
                     Spacer ()
-                    Button ("Play") { isChoosingDifficulty = true }.buttonStyle (OlympusButtonStyle (prominent: true))
+                    Button ("Play") { play () }.buttonStyle (OlympusButtonStyle (prominent: true))
                     Button ("Play Online") { isOnline = true }
-                    Button ("How to Play") { hasSeenGuide = true; path = [.howToPlay] }
-                        .overlay (alignment: .topTrailing) {
-                            if !hasSeenGuide {
-                                Text ("NEW HERE?").font (.caption2.bold ()).foregroundStyle (.white)
-                                    .padding (.horizontal, 7).padding (.vertical, 3)
-                                    .background (.red, in: Capsule ()).offset (x: 8, y: -8)
-                            }
-                        }
+                    Button ("How to Play") { path = [.howToPlay] }
                     Button ("Card Collection") { path = [.allCards] }
                 }
                 .buttonStyle (OlympusButtonStyle ())
@@ -50,7 +44,7 @@ struct ContentView: View {
             .toolbar (.hidden, for: .navigationBar)
             .navigationDestination (for: Page.self) { page in
                 switch page {
-                case .howToPlay: HowToPlayView ()
+                case .howToPlay: HowToPlayView { isGuided = true }
                 case .allCards:  AllCardsView ()
                 }
             }
@@ -65,6 +59,7 @@ struct ContentView: View {
         }
         .sheet (isPresented: $isShowingSettings) { SettingsView () }
         .fullScreenCover (item: $difficulty, onDismiss: refresh) { GameBoardView (mode: .ai ($0)) }
+        .fullScreenCover (isPresented: $isGuided, onDismiss: refresh) { GameBoardView (mode: .guided) }
         .fullScreenCover (isPresented: $isOnline, onDismiss: refresh) { OnlineLobbyView () }
     }
 
@@ -72,6 +67,12 @@ struct ContentView: View {
         guard stats.played > 0 else { return "May the gods favour you." }
         let streak = stats.streak > 1 ? "  •  \(stats.streak) in a row" : ""
         return "\(stats.wins) won, \(stats.losses) lost\(streak)"
+    }
+
+    /// A newcomer's first match is the guided one. Quitting it is enough to be done with it.
+    private func play () {
+        if stats.played == 0 && !hasSeenGuide { hasSeenGuide = true; isGuided = true }
+        else { isChoosingDifficulty = true }
     }
 
     private func refresh () { stats = PlayerStats.current }

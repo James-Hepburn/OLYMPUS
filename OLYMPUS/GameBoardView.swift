@@ -14,8 +14,8 @@ struct GameBoardView: View {
     @State private var isConfirmingQuit = false
     @State private var isShowingLog = false
 
-    init (mode: GameSession.Mode) {
-        _session = StateObject (wrappedValue: GameSession (mode: mode))
+    init (mode: GameSession.Mode, position: Match? = nil) {
+        _session = StateObject (wrappedValue: GameSession (mode: mode, position: position))
     }
 
     var body: some View {
@@ -25,7 +25,8 @@ struct GameBoardView: View {
             VStack (spacing: 6) {
                 HeroBar (session: session, side: session.mySide.other)
                 BoardRow (session: session, side: session.mySide.other, inspected: $inspected)
-                MessageBar (session: session) { isShowingLog = true }
+                if let text = session.guideText { GuideBar (text: text) }
+                else { MessageBar (session: session) { isShowingLog = true } }
                 BoardRow (session: session, side: session.mySide, inspected: $inspected)
                 HeroBar (session: session, side: session.mySide)
                 HandView (session: session, inspected: $inspected)
@@ -126,7 +127,9 @@ struct HeroBar: View {
                     .font (.system (size: 14, weight: .bold, design: .serif))
                     .foregroundStyle (.white.opacity (0.8))
                     .lineLimit (1)
-                    .fixedSize ()
+                    .truncationMode (.tail)
+                    .frame (maxWidth: 130, alignment: .leading)
+                    .fixedSize (horizontal: opponentName.count < 14, vertical: true)
                 if isTarget {
                     Label ("Attack", systemImage: "scope").font (.caption.bold ()).foregroundStyle (.red).fixedSize ()
                 }
@@ -158,6 +161,8 @@ struct HeroBar: View {
 
     private var opponentName: String {
         if case .ai (let difficulty) = session.mode { return "The \(difficulty.title)" }
+        if case .guided = session.mode { return "The Mortal" }
+        if case .online (let manager) = session.mode, let name = manager.opponentName { return name }
         return "Opponent"
     }
 
@@ -235,7 +240,8 @@ struct BoardRow: View {
         if session.isTarget (card, side: side) { return side == session.mySide ? .friendlyTarget : .enemyTarget }
         guard side == session.mySide, session.isMyTurn else { return .idle }
         if session.attackerID == card.id { return .selected }
-        return card.canAttack ? (session.canAct && session.pending == nil ? .ready : .idle) : .resting
+        guard card.canAttack else { return .resting }
+        return session.canAct && session.pending == nil && session.mayAttack (card) ? .ready : .idle
     }
 }
 
@@ -343,6 +349,36 @@ struct DamageBadge: View {
     }
 }
 
+// MARK: - GuideBar
+
+/// What to do next in the guided match.
+struct GuideBar: View {
+    let text: String
+
+    var body: some View {
+        HStack (spacing: 12) {
+            Image ("odysseus")
+                .interpolation (.none).resizable ()
+                .frame (width: 56, height: 56)
+                .clipShape (RoundedRectangle (cornerRadius: 8))
+            Text (text)
+                .font (.system (size: 15, weight: .semibold))
+                .foregroundStyle (.white)
+                .minimumScaleFactor (0.75)
+                .frame (maxWidth: .infinity, alignment: .leading)
+                .contentTransition (.opacity)
+        }
+        .padding (.horizontal, 12)
+        .frame (height: 84)
+        .background { RoundedRectangle (cornerRadius: 12).fill (Color.panel) }
+        .overlay { RoundedRectangle (cornerRadius: 12).strokeBorder (Color.gold, lineWidth: 2) }
+        .padding (.horizontal, 12)
+        .animation (.easeInOut (duration: 0.2), value: text)
+        .accessibilityElement (children: .combine)
+        .accessibilityIdentifier ("guide")
+    }
+}
+
 // MARK: - MessageBar
 
 struct MessageBar: View {
@@ -377,13 +413,18 @@ struct MessageBar: View {
     }
 }
 
-/// Counts down the last 30 seconds of an online turn.
+/// Counts down the last 30 seconds of an online turn, or the wait for a lost connection.
 struct TurnClock: View {
     @ObservedObject var manager: MultiplayerManager
 
     var body: some View {
         TimelineView (.periodic (from: .now, by: 1)) { context in
-            if let deadline = manager.turnDeadline {
+            if let deadline = manager.reconnectDeadline {
+                Label ("Reconnecting \(max (0, Int (deadline.timeIntervalSince (context.date).rounded (.up))))", systemImage: "wifi.exclamationmark")
+                    .font (.footnote.bold ().monospacedDigit ())
+                    .foregroundStyle (.red)
+                    .fixedSize ()
+            } else if let deadline = manager.turnDeadline {
                 let left = max (0, Int (deadline.timeIntervalSince (context.date).rounded (.up)))
                 if left <= 30 {
                     Label ("\(left)", systemImage: "hourglass")
@@ -504,6 +545,7 @@ struct GameOverView: View {
     @State private var stats = PlayerStats.current
 
     private var won: Bool { session.match.winner == session.mySide }
+    private var isGuided: Bool { if case .guided = session.mode { return true }; return false }
 
     var body: some View {
         ZStack {
@@ -515,12 +557,16 @@ struct GameOverView: View {
                     .shadow (color: won ? .orange : .red, radius: 18)
                     .lineLimit (1).minimumScaleFactor (0.6)
                 Text (reason).foregroundStyle (.white.opacity (0.8)).multilineTextAlignment (.center)
-                HStack (spacing: 26) {
-                    stat ("Wins", stats.wins)
-                    stat ("Streak", stats.streak)
-                    stat ("Best", stats.bestStreak)
+                if !isGuided {
+                    HStack (spacing: 26) {
+                        stat ("Wins", stats.wins)
+                        stat ("Streak", stats.streak)
+                        stat ("Best", stats.bestStreak)
+                    }
                 }
-                if !session.isOnline {
+                if isGuided {
+                    Button ("Fight for Real") { session.playForReal () }.buttonStyle (OlympusButtonStyle (prominent: true))
+                } else if !session.isOnline {
                     Button ("Play Again") { session.restart () }.buttonStyle (OlympusButtonStyle (prominent: true))
                 }
                 Button ("Main Menu", action: onLeave).buttonStyle (OlympusButtonStyle ())
@@ -536,6 +582,7 @@ struct GameOverView: View {
     }
 
     private var reason: String {
+        if isGuided { return "You know the basics. In a real match, both heroes start with 30 health." }
         // A match that ends with both heroes alive was forfeited.
         if session.me.health > 0 && session.them.health > 0 { return won ? "Your opponent left the field." : "You forfeited the match." }
         return won ? "The gods smile upon you." : "You have fallen in battle."

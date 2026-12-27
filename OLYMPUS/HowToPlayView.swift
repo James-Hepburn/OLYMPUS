@@ -15,6 +15,9 @@ import SwiftUI
 /// `ScrollView`, keeping scroll direction unambiguous for the player.
 struct HowToPlayView: View {
 
+    /// Starts the guided match.
+    let onPlayGuide: () -> Void
+
     // MARK: State
 
     /// The index of the currently visible section, driven by the tab bar buttons.
@@ -73,6 +76,10 @@ struct HowToPlayView: View {
                 // the `ForEach` above, avoiding an unnecessary type conversion.
                 ScrollView {
                     VStack (alignment: .leading, spacing: 0) {
+                        Button ("Play the Guided Match", action: onPlayGuide)
+                            .buttonStyle (OlympusButtonStyle (prominent: true))
+                            .frame (maxWidth: .infinity)
+                            .padding (.bottom, 14)
                         switch selectedSection {
                         case 0: BasicsSection ()
                         case 1: CardTypesSection ()
@@ -480,6 +487,6 @@ struct TheDeckSection: View {
 // MARK: - Preview
 #Preview {
     NavigationStack {
-        HowToPlayView ()
+        HowToPlayView {}
     }
 }

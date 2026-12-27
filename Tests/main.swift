@@ -138,6 +138,8 @@ func testRules () {
         expect (h.one.hand.count == 10, "hand holds 10")
         var d = setup (mine: ["Medea"], hand: ["Lightning Bolt"], mana: 1); d.two.health = 3
         expect (d.cast ("Lightning Bolt", at: .hero) && d.winner == .one && !d.apply (.endTurn), "medea discount wins the game")
+        var o = setup (mine: ["Zeus"]); o.two.health = 1
+        expect (o.apply (.attack (attackerID: o.id (.one, "Zeus"), target: .hero)) && o.two.health == 0 && o.winner == .one, "health stops at 0")
         var p = setup (hand: ["Perseus"])
         expect (p.cast ("Perseus") && p.one.board [0].canAttack, "perseus charges")
     }
@@ -160,6 +162,27 @@ func testInvariants () {
         }
         let back = try! JSONDecoder ().decode (Match.self, from: JSONEncoder ().encode (m))
         expect (back == m, "match survives encoding")
+    }
+}
+
+/// Following the guide always wins, whatever the shuffle.
+func testGuide () {
+    for _ in 0..<200 {
+        var m = Guide.newMatch ()
+        for (i, step) in Guide.steps.enumerated () {
+            for _ in 0..<5 where m.active == .two { m.apply (Guide.opponentAction (in: m)) }
+            func on (_ name: String?) -> Target { name.map { n in .creature (m.two.board.first { $0.name == n }?.id ?? "") } ?? .hero }
+            let action: GameAction
+            switch step.goal {
+            case .play (let name, let target):
+                action = .play (cardID: m.one.hand.first { $0.name == name }?.id ?? "", target: target == nil ? nil : on (target))
+            case .attack (let name, let target):
+                action = .attack (attackerID: m.one.board.first { $0.name == name }?.id ?? "", target: on (target))
+            case .endTurn: action = .endTurn
+            }
+            expect (m.winner == nil && m.active == .one && m.apply (action), "guide step \(i + 1) works")
+        }
+        expect (m.winner == .one, "the guide ends in victory")
     }
 }
 
@@ -205,44 +228,46 @@ func testAI () {
 
 // MARK: Online
 
-/// A pretend server. Values go through JSON like the real thing, and callbacks are async.
-@MainActor final class Server {
-    var rooms: [String: Room] = [:], matches: [String: Data] = [:], forfeits: [String: Side] = [:]
-    var clients: [Client] = []
+/// A pretend Game Center: pairs whoever searches in the same group. Delivery is async.
+@MainActor final class Center {
+    var waiting: [(link: Link, group: Int)] = []
+    /// Drops this many messages, to imitate a bad start.
+    var lose = 0
+    func join (_ link: Link, _ group: Int) {
+        if let i = waiting.firstIndex (where: { $0.group == group }) {
+            let other = waiting.remove (at: i).link
+            link.peer = other; other.peer = link
+            link.later { link.onConnected? () }; other.later { other.onConnected? () }
+        } else { waiting.append ((link, group)) }
+    }
 }
-@MainActor final class Client: MatchTransport {
-    let s: Server; var online = true; var armed: [String: Side] = [:]
-    var roomObs: [String: [@MainActor (Room?) -> Void]] = [:]
-    var matchObs: [String: [@MainActor (Match) -> Void]] = [:]
-    var forfeitObs: [String: [@MainActor (Side) -> Void]] = [:]
-    init (_ s: Server) { self.s = s; s.clients.append (self) }
-    func later (_ f: @escaping @MainActor () -> Void) { Task { @MainActor in try? await Task.sleep (for: .milliseconds (3)); if self.online { f () } } }
-    func tellRoom (_ id: String) { for c in s.clients { c.roomObs [id]?.forEach { f in c.later { f (self.s.rooms [id]) } } } }
-    func fetchRooms (_ done: @escaping @MainActor (Result<[Room], Error>) -> Void) { later { done (.success (Array (self.s.rooms.values))) } }
-    func createRoom (_ room: Room, _ done: @escaping @MainActor (Error?) -> Void) { s.rooms [room.id] = room; later { done (nil) } }
-    func claimRoom (_ id: String, guest: String, _ done: @escaping @MainActor (Bool) -> Void) {
-        later { let ok = self.s.rooms [id] != nil && self.s.rooms [id]!.guest == nil
-            if ok { self.s.rooms [id]!.guest = guest; self.tellRoom (id) }; done (ok) }
+@MainActor final class Link: MatchLink {
+    let center: Center; weak var peer: Link?
+    var onConnected: (() -> Void)?, onDisconnected: (() -> Void)?, onData: ((Data) -> Void)?, onFailed: ((String) -> Void)?
+    var opponentName: String? = "Rival", isOnline = true, isCut = false, isClosed = false
+    static var biggest = 0
+    init (_ c: Center) { center = c }
+    func later (_ f: @escaping @MainActor () -> Void) { Task { @MainActor in try? await Task.sleep (for: .milliseconds (3)); if !self.isClosed { f () } } }
+    func search (group: Int) { later { self.center.join (self, group) } }
+    func send (_ data: Data) {
+        Link.biggest = max (Link.biggest, data.count)
+        if center.lose > 0 { center.lose -= 1; return }
+        guard !isCut, !isClosed, let peer else { return }
+        peer.later { peer.onData? (data) }
     }
-    func observeRoom (_ id: String, _ f: @escaping @MainActor (Room?) -> Void) { roomObs [id, default: []].append (f); later { f (self.s.rooms [id]) } }
-    func stopObservingRoom (_ id: String) { roomObs [id] = nil }
-    func removeRoom (_ id: String) { s.rooms [id] = nil; tellRoom (id) }
-    func publish (_ m: Match, room: String) {
-        guard online else { return }
-        s.matches [room] = try! JSONEncoder ().encode (m)
-        for c in s.clients { c.matchObs [room]?.forEach { f in c.later { f (m) } } }
+    func close () {
+        isClosed = true
+        center.waiting.removeAll { $0.link === self }
+        if let peer, !peer.isClosed { peer.later { peer.onDisconnected? () } }
     }
-    func observeMatch (_ id: String, _ f: @escaping @MainActor (Match) -> Void) {
-        matchObs [id, default: []].append (f)
-        later { if let d = self.s.matches [id] { f (try! JSONDecoder ().decode (Match.self, from: d)) } }
-    }
-    func observeForfeit (_ id: String, _ f: @escaping @MainActor (Side) -> Void) { forfeitObs [id, default: []].append (f); later { if let x = self.s.forfeits [id] { f (x) } } }
-    func setForfeit (_ side: Side, room: String) { s.forfeits [room] = side; for c in s.clients { c.forfeitObs [room]?.forEach { f in c.later { f (side) } } } }
-    func armForfeit (_ side: Side, room: String) { armed [room] = side }
-    func disarmForfeit (room: String) { armed [room] = nil }
-    func stopObservingMatch (_ id: String) { matchObs [id] = nil; forfeitObs [id] = nil }
-    func removeMatch (_ id: String) { s.matches [id] = nil; s.forfeits [id] = nil }
-    func disconnect () { online = false; for (id, side) in armed { setForfeit (side, room: id) } }
+    /// The connection drops, or comes back, for both players.
+    func cut () { for l in [self, peer!] { l.isCut = true; l.later { l.onDisconnected? () } } }
+    func mend () { for l in [self, peer!] { l.isCut = false; l.later { l.onConnected? () } } }
+}
+/// A device, which remembers its current link so tests can break it.
+@MainActor final class Device {
+    var link: Link!, manager: MultiplayerManager!
+    init (_ c: Center, _ t: MultiplayerManager.Timing) { manager = MultiplayerManager (timing: t) { [unowned self] in self.link = Link (c); return self.link } }
 }
 
 @MainActor func until (_ what: String, _ ok: () -> Bool) async {
@@ -251,16 +276,17 @@ func testAI () {
 }
 
 @MainActor func testOnline () async {
-    let quick = MultiplayerManager.Timing (hostReply: 0.2, rescan: 0.1, turn: 30, grace: 1, cleanup: 0.05)
-    func pair (_ s: Server, _ t: MultiplayerManager.Timing) -> (MultiplayerManager, Client, MultiplayerManager, Client) {
-        let c = Client (s), d = Client (s)
-        return (MultiplayerManager (transport: c, timing: t), c, MultiplayerManager (transport: d, timing: t), d)
+    let quick = MultiplayerManager.Timing (hello: 0.05, handshake: 0.3, join: 0.4, turn: 30, grace: 1, reconnect: 0.25, close: 0.05)
+    func matched (_ c: Center, _ t: MultiplayerManager.Timing? = nil) async -> (Device, Device) {
+        let a = Device (c, t ?? quick), b = Device (c, t ?? quick)
+        a.manager.findMatch (); b.manager.findMatch ()
+        await until ("searchers meet") { a.manager.state == .matched && b.manager.state == .matched }
+        return (a, b)
     }
-    do { // Both search at the same instant, then play a whole game in step
-        let s = Server (); let (a, _, b, _) = pair (s, quick)
-        a.findMatch (); b.findMatch ()
-        await until ("simultaneous searchers meet") { a.state == .matched && b.state == .matched }
+    do { // A whole game in step
+        let (x, y) = await matched (Center ()), a = x.manager!, b = y.manager!
         expect (a.mySide != b.mySide && a.latest == b.latest, "same match, opposite sides")
+        expect (a.opponentName == "Rival", "knows the opponent's name")
         for _ in 0..<1500 {
             guard let m = a.latest, m.winner == nil else { break }
             let actor = a.mySide == m.active ? a : b, other = actor === a ? b : a
@@ -269,59 +295,89 @@ func testAI () {
             if other.latest != next { expect (false, "clients in sync"); break }
         }
         expect (a.latest?.winner != nil && a.latest == b.latest, "both see the same winner")
-        a.leave (); b.leave ()
-        await until ("finished game is cleaned up") { s.matches.isEmpty && s.rooms.isEmpty }
+        let winner = a.latest?.winner
+        a.leave (); try? await Task.sleep (for: .milliseconds (400))
+        expect (b.latest?.winner == winner && b.reconnectDeadline == nil, "leaving a finished game changes nothing")
+        expect (Link.biggest < 40_000, "messages fit Game Center's 87 KB limit")
+        print ("  biggest message: \(Link.biggest) bytes")
     }
-    do { // Three players, one room
-        let s = Server (); let (a, _, b, _) = pair (s, quick); let c = MultiplayerManager (transport: Client (s), timing: quick)
-        a.findMatch (); try? await Task.sleep (for: .milliseconds (40)); b.findMatch (); c.findMatch ()
-        await until ("host is matched") { a.state == .matched }
-        await until ("exactly one guest gets in") { (b.state == .matched) != (c.state == .matched) }
-        try? await Task.sleep (for: .milliseconds (300))
-        expect ((b.state == .matched) != (c.state == .matched), "third player keeps waiting")
+    do { // Lost messages at the start
+        let c = Center (); c.lose = 3
+        let (a, b) = await matched (c)
+        await until ("deal survives lost messages") { a.manager.latest == b.manager.latest }
     }
-    do { // Ghost and old-version rooms
-        let s = Server (); let (a, _, b, _) = pair (s, quick)
-        s.rooms ["ghost"] = Room (id: "ghost", version: 3, isPrivate: false, createdAt: 1)
-        s.rooms ["old"] = Room (id: "old", version: 2, isPrivate: false, createdAt: 0)
-        a.findMatch (); try? await Task.sleep (for: .milliseconds (350)); b.findMatch ()
-        await until ("players get past a ghost room") { a.state == .matched && b.state == .matched }
-        expect (s.rooms ["old"]?.guest == nil, "old versions are left alone")
+    do { // An opponent who connects but never answers
+        let c = Center (), ghost = Link (c); ghost.search (group: MultiplayerManager.group (for: nil))
+        try? await Task.sleep (for: .milliseconds (30))
+        let a = Device (c, quick), b = Device (c, quick)
+        a.manager.findMatch (); try? await Task.sleep (for: .milliseconds (100)); b.manager.findMatch ()
+        await until ("players get past a silent opponent") { a.manager.state == .matched && b.manager.state == .matched }
+    }
+    do { // Three players
+        let c = Center (), d = [Device (c, quick), Device (c, quick), Device (c, quick)]
+        d.forEach { $0.manager.findMatch () }
+        await until ("two of three meet") { d.filter { $0.manager.state == .matched }.count == 2 }
+        try? await Task.sleep (for: .milliseconds (400))
+        let left = d.first { $0.manager.state == .searching }
+        expect (left != nil, "third player keeps waiting")
+        left?.manager.cancelSearch (); expect (left?.manager.state == .idle, "search can be cancelled")
+        try? await Task.sleep (for: .milliseconds (20)); expect (c.waiting.isEmpty, "cancelling leaves nothing behind")
     }
     do { // Private codes
-        let s = Server (); let (a, _, b, _) = pair (s, quick); let c = MultiplayerManager (transport: Client (s), timing: quick)
-        a.hostPrivate ()
-        guard case .hosting (let code) = a.state else { expect (false, "has a code"); return }
-        try? await Task.sleep (for: .milliseconds (30)); c.findMatch (); try? await Task.sleep (for: .milliseconds (100))
-        expect (c.state == .searching, "public search skips private rooms")
-        b.joinPrivate (code: " \(code.lowercased ()) ")
-        await until ("friends connect by code") { a.state == .matched && b.state == .matched }
-        let d = MultiplayerManager (transport: Client (s), timing: quick); d.joinPrivate (code: "ZZZZZ")
-        await until ("wrong code explains itself") { if case .failed = d.state { return true }; return false }
+        let c = Center (), a = Device (c, quick), b = Device (c, quick), stranger = Device (c, quick)
+        a.manager.hostPrivate ()
+        guard case .hosting (let code) = a.manager.state else { expect (false, "has a code"); return }
+        stranger.manager.findMatch (); try? await Task.sleep (for: .milliseconds (60))
+        expect (stranger.manager.state == .searching, "public search never meets a private one")
+        a.manager.didEnterBackground (); a.manager.willEnterForeground ()
+        expect (a.manager.state == .hosting (code: code), "code survives leaving the app to send it")
+        b.manager.joinPrivate (code: " \(code.lowercased ()) ")
+        await until ("friends connect by code") { a.manager.state == .matched && b.manager.state == .matched }
+        let d = Device (c, quick); d.manager.joinPrivate (code: "ZZZZZ")
+        await until ("wrong code explains itself") { if case .failed = d.manager.state { return true }; return false }
+        d.manager.joinPrivate (code: "AB"); expect ({ if case .failed = d.manager.state { return true }; return false } (), "short code is refused")
+        let codes = (0..<20_000).map { MultiplayerManager.group (for: "K\($0)") }
+        expect (Set (codes).count == codes.count && codes.allSatisfy { $0 >= 1_000 && $0 < 2_147_483_647 }, "codes get their own groups")
+        expect (MultiplayerManager.group (for: "ABCDE") == 403688312, "groups are the same on every device")
     }
-    do { // Quit, disconnect
-        let s = Server (); let (a, _, b, bc) = pair (s, quick)
-        a.findMatch (); b.findMatch (); await until ("matched") { a.state == .matched && b.state == .matched }
-        bc.disconnect ()
-        await until ("disconnect forfeits") { a.latest?.winner == a.mySide }
-        let s2 = Server (); let (c, _, d, _) = pair (s2, quick)
-        c.findMatch (); d.findMatch (); await until ("matched") { c.state == .matched && d.state == .matched }
-        var late = c.latest!; late.apply (.endTurn)
-        d.leave (); c.send (late)
-        await until ("a move sent at the same time can't erase a forfeit") { c.latest?.winner == c.mySide }
+    do { // Quit
+        let (a, b) = await matched (Center ())
+        b.manager.leave ()
+        await until ("quitting forfeits") { a.manager.latest?.winner == a.manager.mySide }
+        expect (b.manager.state == .idle, "quitter is back in the lobby")
+    }
+    do { // A short interruption, with a move made during it
+        let (a, b) = await matched (Center ())
+        a.link.cut ()
+        await until ("both notice the drop") { a.manager.reconnectDeadline != nil && b.manager.reconnectDeadline != nil }
+        let actor = a.manager.latest!.active == a.manager.mySide ? a : b, other = actor === a ? b : a
+        var next = actor.manager.latest!; next.apply (.endTurn); actor.manager.send (next)
+        expect (other.manager.latest != next, "move can't arrive yet")
+        a.link.mend ()
+        await until ("move arrives after reconnecting") { other.manager.latest == next }
+        try? await Task.sleep (for: .milliseconds (400))
+        expect (a.manager.latest?.winner == nil && b.manager.latest?.winner == nil, "match goes on")
+    }
+    do { // Drops that don't come back: both devices agree who lost
+        let (a, b) = await matched (Center ())
+        a.manager.didEnterBackground (); a.link.cut ()
+        await until ("leaving the app loses") { a.manager.latest?.winner == b.manager.mySide && b.manager.latest?.winner == b.manager.mySide }
+        let (c, d) = await matched (Center ())
+        c.link.isOnline = false; c.link.cut ()
+        await until ("losing the network loses") { c.manager.latest?.winner == d.manager.mySide && d.manager.latest?.winner == d.manager.mySide }
     }
     do { // Idle opponent
-        let s = Server (); let (a, _, b, _) = pair (s, .init (hostReply: 0.2, rescan: 0.1, turn: 0.2, grace: 0.2, cleanup: 0.05))
-        a.findMatch (); b.findMatch (); await until ("matched") { a.state == .matched && b.state == .matched }
-        let idle = a.latest!.active == a.mySide ? a : b, waiting = idle === a ? b : a
-        var expired = false; idle.onTurnExpired = { expired = true }
+        let (a, b) = await matched (Center (), .init (hello: 0.05, handshake: 0.3, join: 0.4, turn: 0.2, grace: 0.2, reconnect: 0.2, close: 0.05))
+        let idle = a.manager.latest!.active == a.manager.mySide ? a : b, waiting = idle === a ? b : a
+        var expired = false; idle.manager.onTurnExpired = { expired = true }
         await until ("own clock runs out first") { expired }
-        await until ("unresponsive opponent forfeits") { waiting.latest?.winner == waiting.mySide }
+        await until ("unresponsive opponent forfeits") { waiting.manager.latest?.winner == waiting.manager.mySide && idle.manager.latest?.winner == waiting.manager.mySide }
     }
 }
 
 let started = Date ()
 testRules (); print ("rules done")
+testGuide (); print ("guide done")
 testInvariants (); print ("invariants done")
 testAI (); print ("ai done")
 await testOnline (); print ("online done")

@@ -26,21 +26,6 @@ nonisolated struct PlayerState: Codable, Equatable {
     var discard: [Card] = []
     var deck: [Card] = []
 
-    init () {}
-
-    /// Firebase drops empty arrays, so every field needs a default when decoding.
-    init (from decoder: Decoder) throws {
-        let c = try decoder.container (keyedBy: CodingKeys.self)
-        health     = try c.decodeIfPresent (Int.self,    forKey: .health)     ?? 30
-        mana       = try c.decodeIfPresent (Int.self,    forKey: .mana)       ?? 0
-        maxMana    = try c.decodeIfPresent (Int.self,    forKey: .maxMana)    ?? 0
-        turnsTaken = try c.decodeIfPresent (Int.self,    forKey: .turnsTaken) ?? 0
-        hand       = try c.decodeIfPresent ([Card].self, forKey: .hand)       ?? []
-        board      = try c.decodeIfPresent ([Card].self, forKey: .board)      ?? []
-        discard    = try c.decodeIfPresent ([Card].self, forKey: .discard)    ?? []
-        deck       = try c.decodeIfPresent ([Card].self, forKey: .deck)       ?? []
-    }
-
     func has (_ name: String) -> Bool { board.contains { $0.name == name } }
 
     /// Mana needed to play `card`, including Medea's discount.
@@ -166,26 +151,15 @@ nonisolated struct Match: Codable, Equatable {
     var events: [GameEvent] = []
 
     /// Deals a new match: four cards each, and `first` starts.
-    init (first: Side = .one) {
+    /// Decks are shuffled unless they are given, top card first.
+    init (first: Side = .one, decks: (one: [Card], two: [Card])? = nil) {
         active = first
         second = first.other
-        one.deck = Card.newDeck ()
-        two.deck = Card.newDeck ()
+        one.deck = decks?.one ?? Card.newDeck ()
+        two.deck = decks?.two ?? Card.newDeck ()
         draw (4, for: first)
         draw (4, for: first.other)
         beginTurn ()
-    }
-
-    init (from decoder: Decoder) throws {
-        let c = try decoder.container (keyedBy: CodingKeys.self)
-        version  = try c.decodeIfPresent (Int.self, forKey: .version) ?? 0
-        one      = try c.decode (PlayerState.self, forKey: .one)
-        two      = try c.decode (PlayerState.self, forKey: .two)
-        active   = try c.decode (Side.self, forKey: .active)
-        second   = try c.decode (Side.self, forKey: .second)
-        winner   = try c.decodeIfPresent (Side.self, forKey: .winner)
-        sequence = try c.decodeIfPresent (Int.self, forKey: .sequence) ?? 0
-        events   = try c.decodeIfPresent ([GameEvent].self, forKey: .events) ?? []
     }
 
     subscript (side: Side) -> PlayerState {
@@ -530,7 +504,7 @@ nonisolated struct Match: Codable, Equatable {
     }
 
     private mutating func damageHero (_ side: Side, by amount: Int) {
-        self [side].health -= amount
+        self [side].health = max (0, self [side].health - amount)
         events.append (GameEvent (kind: .heroDamaged, side: side, amount: amount))
     }
 
