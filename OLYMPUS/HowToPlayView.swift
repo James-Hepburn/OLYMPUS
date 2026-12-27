@@ -27,7 +27,7 @@ struct HowToPlayView: View {
 
     var body: some View {
         ZStack {
-            Color (hex: "111111").ignoresSafeArea ()
+            Color.night.ignoresSafeArea ()
 
             VStack (spacing: 0) {
 
@@ -282,9 +282,9 @@ struct BasicsSection: View {
             SectionTitle (text: "The Basics")
 
             RuleCard (icon: "heart.fill",            iconColor: .red,                  title: "Starting Health",   bodyText: "Both players start with 30 health. Reduce your opponent's health to 0 to win.")
-            RuleCard (icon: "drop.fill",              iconColor: Color (hex: "1a6fd4"), title: "Mana",              bodyText: "You start with 0 mana. Each turn you gain 1 more — turn 1 gives 1 mana, turn 2 gives 2, up to a cap of 10.")
-            RuleCard (icon: "hand.draw.fill",         iconColor: Color (hex: "9B59B6"), title: "Drawing Cards",     bodyText: "Both players start with 4 cards. You draw 1 card at the start of each turn.")
-            RuleCard (icon: "rectangle.stack.fill",   iconColor: Color (hex: "FFD700"), title: "Playing Cards",     bodyText: "You can play as many cards as you can afford with your mana each turn.")
+            RuleCard (icon: "drop.fill",              iconColor: Color (hex: "1a6fd4"), title: "Mana",              bodyText: "You have 1 mana on your first turn, 2 on your second, and so on up to 10. Whoever goes second gets 1 extra mana on each of their first three turns.")
+            RuleCard (icon: "hand.draw.fill",         iconColor: Color (hex: "9B59B6"), title: "Drawing Cards",     bodyText: "Both players start with 4 cards and draw 1 each turn. You can hold 10 cards. If your deck runs out, your discard pile is shuffled into a new one.")
+            RuleCard (icon: "rectangle.stack.fill",   iconColor: Color (hex: "FFD700"), title: "Playing Cards",     bodyText: "Tap a glowing card to pick it up, then tap again to play it. Hold any card to read it. You can have up to 7 creatures on the board.")
 
             Text ("How You Win")
                 .font (.system (size: 18, weight: .heavy))
@@ -389,7 +389,7 @@ struct YourTurnSection: View {
 
             RuleCard (icon: "clock.fill",                iconColor: .orange,               title: "Summoning Sickness",       bodyText: "Most creatures can't attack the turn they're played — they must wait until your next turn. Perseus is an exception.")
             RuleCard (icon: "bolt.fill",                  iconColor: Color (hex: "FFD700"), title: "One Attack Per Creature",   bodyText: "Each creature can only attack once per turn, so choose your targets wisely.")
-            RuleCard (icon: "arrow.left.arrow.right",     iconColor: Color (hex: "1a6fd4"), title: "Combat Damage",             bodyText: "When two creatures fight, both take damage equal to the other's attack. Both can die in a single trade.")
+            RuleCard (icon: "arrow.left.arrow.right",     iconColor: Color (hex: "1a6fd4"), title: "Combat Damage",             bodyText: "When two creatures fight, both take damage equal to the other's attack. Survivors heal fully at the end of the turn.")
         }
     }
 }
@@ -424,7 +424,7 @@ struct TheDeckSection: View {
         VStack (alignment: .leading, spacing: 14) {
             SectionTitle (text: "The Deck")
 
-            RuleCard (icon: "rectangle.stack.fill", iconColor: .red,    title: "28 Cards Total",     bodyText: "Both players draw from the same shared pool of 28 cards.")
+            RuleCard (icon: "rectangle.stack.fill", iconColor: .red,    title: "28 Cards Total",     bodyText: "Each player has their own shuffled deck with one copy of all 28 cards.")
             RuleCard (icon: "shuffle",              iconColor: .orange, title: "Deck Composition",   bodyText: "6 monsters, 6 heroes, 6 gods, and 10 spells — enough variety without being overwhelming.")
 
             // MARK: Bar Chart

@@ -1,0 +1,359 @@
+import SwiftUI
+import Combine
+
+// MARK: - GameSession
+
+/// Runs one match on screen: turns taps into actions, plays events back at a readable
+/// pace, and drives whoever is on the other side (the AI or an online opponent).
+///
+/// The rules live in `Match`. Nothing here decides what a card does.
+final class GameSession: ObservableObject {
+
+    enum Mode {
+        case ai (Difficulty)
+        case online (MultiplayerManager)
+    }
+
+    /// A card waiting for a target.
+    struct Pending: Equatable {
+        var card: Card
+        var requirement: PlayRequirement
+    }
+
+    // MARK: Published state
+
+    /// The position on screen. Trails the real one briefly while events play out.
+    @Published private(set) var match: Match
+    @Published private(set) var selectedCardID: String?
+    @Published private(set) var attackerID: String?
+    @Published private(set) var pending: Pending?
+    @Published private(set) var message = ""
+    @Published private(set) var log: [String] = []
+    /// `true` while events are playing or the opponent is acting.
+    @Published private(set) var isBusy = false
+
+    // Animation state
+    /// The card the opponent just played, shown large.
+    @Published private(set) var showcase: Card?
+    @Published private(set) var lungingID: String?
+    @Published private(set) var hits: [String: Int] = [:]
+    @Published private(set) var shieldHits: Set<String> = []
+    @Published private(set) var heroHits: [Side: Int] = [:]
+
+    let mode: Mode
+    let mySide: Side
+
+    private var incoming: [Match] = []
+    private var worker: Task<Void, Never>?
+    private var hasRecordedResult = false
+
+    var isOnline: Bool { if case .online = mode { return true }; return false }
+    var me: PlayerState { match [mySide] }
+    var them: PlayerState { match [mySide.other] }
+    var isMyTurn: Bool { match.active == mySide && match.winner == nil }
+    var canAct: Bool { isMyTurn && !isBusy }
+
+    // MARK: Lifecycle
+
+    init (mode: Mode) {
+        self.mode = mode
+        switch mode {
+        case .ai (let difficulty):
+            mySide = .one
+            match = GameSession.newMatch (difficulty)
+        case .online (let manager):
+            mySide = manager.mySide
+            match = manager.latest ?? Match ()
+        }
+        connect ()
+    }
+
+    /// Easier opponents let you go first. Against the God it's a coin toss.
+    private static func newMatch (_ difficulty: Difficulty) -> Match {
+        Match (first: difficulty == .god && Bool.random () ? .two : .one)
+    }
+
+    private func connect () {
+        guard case .online (let manager) = mode else { return }
+        manager.onRemoteMatch = { [weak self] match in
+            self?.incoming.append (match)
+            self?.work ()
+        }
+        manager.onTurnExpired = { [weak self] in
+            guard let self, self.match.winner == nil else { return }
+            self.clearSelection ()
+            // Ending the turn uses the manager's latest state, in case a move is still animating.
+            guard var next = manager.latest, next.active == self.mySide, next.apply (.endTurn) else { return }
+            manager.send (next)
+            self.incoming.append (next)
+            self.work ()
+        }
+    }
+
+    /// Called when the board appears.
+    func start () {
+        guard log.isEmpty else { return }
+        announce (match.events)
+        work ()
+    }
+
+    func restart () {
+        guard case .ai (let difficulty) = mode else { return }
+        stop ()
+        clearSelection ()
+        showcase = nil; lungingID = nil; hits = [:]; shieldHits = []; heroHits = [:]
+        log = []
+        hasRecordedResult = false
+        match = GameSession.newMatch (difficulty)
+        start ()
+    }
+
+    /// Stops all pending work. Quitting an online match forfeits it.
+    func quit () {
+        stop ()
+        if case .online (let manager) = mode { manager.leave () }
+    }
+
+    private func stop () {
+        worker?.cancel ()
+        worker = nil
+        incoming = []
+        isBusy = false
+    }
+
+    // MARK: Taps
+
+    func tapHand (_ card: Card) {
+        guard canAct else { return }
+        if pending != nil { clearSelection (); return }
+        attackerID = nil
+        guard selectedCardID == card.id else {
+            selectedCardID = card.id
+            if case .blocked (let reason) = match.requirement (for: card, side: mySide) { message = reason }
+            Feedback.shared.play (.tap)
+            return
+        }
+        switch match.requirement (for: card, side: mySide) {
+        case .blocked (let reason): refuse (reason)
+        case .none:                 perform (.play (cardID: card.id))
+        case let requirement:
+            pending = Pending (card: card, requirement: requirement)
+            Feedback.shared.play (.tap)
+        }
+    }
+
+    func tapCreature (_ card: Card, side: Side) {
+        guard canAct else { return }
+        if let pending {
+            if isTarget (card, side: side) {
+                perform (.play (cardID: pending.card.id, target: .creature (card.id)))
+            } else {
+                refuse ("\(pending.card.name) can't target \(card.name).")
+            }
+            return
+        }
+        if side == mySide {
+            selectedCardID = nil
+            if attackerID == card.id { attackerID = nil }
+            else if card.canAttack { attackerID = card.id; Feedback.shared.play (.tap) }
+            else { refuse ("\(card.name) can't attack this turn.") }
+        } else if let attackerID {
+            if isTarget (card, side: side) { perform (.attack (attackerID: attackerID, target: .creature (card.id))) }
+            else { refuse ("The Minotaur must be attacked first.") }
+        }
+    }
+
+    func tapEnemyHero () {
+        guard canAct else { return }
+        if isHeroTarget {
+            if let pending { perform (.play (cardID: pending.card.id, target: .hero)) }
+            else if let attackerID { perform (.attack (attackerID: attackerID, target: .hero)) }
+        } else if attackerID != nil {
+            refuse ("Defeat the enemy creatures first.")
+        }
+    }
+
+    func choose (_ card: Card) {
+        guard canAct, let pending else { return }
+        perform (.play (cardID: pending.card.id, choice: card.id))
+    }
+
+    func endTurn () {
+        guard canAct else { return }
+        perform (.endTurn)
+    }
+
+    func clearSelection () {
+        selectedCardID = nil
+        attackerID = nil
+        pending = nil
+    }
+
+    // MARK: Highlights
+
+    func isTarget (_ card: Card, side: Side) -> Bool {
+        guard canAct else { return false }
+        if let pending {
+            switch pending.requirement {
+            case .friendlyCreature: return side == mySide
+            case .enemyCreature (let ids), .enemyAny (let ids): return side != mySide && ids.contains (card.id)
+            default: return false
+            }
+        }
+        guard let attackerID, side != mySide else { return false }
+        return match.attackTargets (for: attackerID, side: mySide).contains (.creature (card.id))
+    }
+
+    var isHeroTarget: Bool {
+        guard canAct else { return false }
+        if let pending { if case .enemyAny = pending.requirement { return true }; return false }
+        guard let attackerID else { return false }
+        return match.attackTargets (for: attackerID, side: mySide).contains (.hero)
+    }
+
+    func isPlayable (_ card: Card) -> Bool {
+        guard canAct else { return false }
+        if case .blocked = match.requirement (for: card, side: mySide) { return false }
+        return true
+    }
+
+    /// `true` when there is nothing useful left to do, so End Turn can stand out.
+    var hasNoMoves: Bool { canAct && match.legalActions () == [.endTurn] }
+
+    /// What to do next, in a few words.
+    var hint: String {
+        guard isMyTurn else { return match.winner == nil ? "Opponent is thinking…" : "" }
+        if isBusy { return "" }
+        if let pending {
+            switch pending.requirement {
+            case .friendlyCreature: return "Tap one of your creatures"
+            case .enemyCreature:    return "Tap a highlighted enemy"
+            case .enemyAny:         return "Tap an enemy or their hero"
+            default:                return ""
+            }
+        }
+        if attackerID != nil { return isHeroTarget ? "Tap the enemy hero to attack" : "Tap an enemy to attack" }
+        if let id = selectedCardID, let card = me.hand.first (where: { $0.id == id }) {
+            return isPlayable (card) ? "Tap again to play" : "Can't be played right now"
+        }
+        if me.hand.contains (where: isPlayable) { return "Tap a glowing card to play it" }
+        if me.board.contains (where: \.canAttack) { return "Tap a glowing creature to attack" }
+        return "Nothing left to do. End your turn."
+    }
+
+    // MARK: Acting
+
+    private func perform (_ action: GameAction) {
+        var next = match
+        guard next.apply (action) else { refuse ("That isn't allowed."); return }
+        clearSelection ()
+        if case .online (let manager) = mode { manager.send (next) }
+        incoming.append (next)
+        work ()
+    }
+
+    private func refuse (_ reason: String) {
+        message = reason
+        Feedback.shared.play (.error)
+    }
+
+    // MARK: Playback
+
+    /// Plays queued updates in order, then lets the AI act if it's the AI's turn.
+    private func work () {
+        guard worker == nil else { return }
+        isBusy = true
+        worker = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                if !self.incoming.isEmpty {
+                    await self.show (self.incoming.removeFirst ())
+                } else if case .ai (let difficulty) = self.mode, self.match.active != self.mySide, self.match.winner == nil {
+                    guard await self.pause (0.55) else { return }
+                    let position = self.match
+                    let action = await Task.detached { AIPlayer.nextAction (in: position, difficulty: difficulty) }.value
+                    guard !Task.isCancelled else { return }
+                    var next = position
+                    if !next.apply (action) { next.apply (.endTurn) }
+                    self.incoming.append (next)
+                } else {
+                    break
+                }
+            }
+            guard !Task.isCancelled else { return }
+            self?.worker = nil
+            self?.isBusy = false
+        }
+    }
+
+    /// Returns `false` if the session was stopped meanwhile.
+    private func pause (_ seconds: Double) async -> Bool {
+        try? await Task.sleep (for: .seconds (seconds))
+        return !Task.isCancelled
+    }
+
+    private func show (_ next: Match) async {
+        guard next.sequence > match.sequence || next.winner != match.winner else { return }
+        let events = next.events
+        func first (_ kind: GameEvent.Kind) -> GameEvent? { events.first { $0.kind == kind } }
+        announce (events)
+
+        // 1. Show what the opponent played, or the creature that attacks.
+        if let played = first (.played) {
+            let card = Card.allCards.first { $0.name == played.card }
+            Feedback.shared.play (card?.type == .spell ? .spell : .card)
+            if played.side != mySide {
+                withAnimation (.spring (duration: 0.3)) { showcase = card }
+                guard await pause (1.1) else { return }
+                withAnimation (.easeIn (duration: 0.15)) { showcase = nil }
+            }
+        }
+        if let attack = first (.attacked) {
+            Feedback.shared.play (.attack)
+            withAnimation (.easeIn (duration: 0.16)) { lungingID = attack.cardID }
+            guard await pause (0.17) else { return }
+        }
+
+        // 2. Damage lands while the victims are still on the board.
+        for event in events {
+            switch event.kind {
+            case .damaged:      if let id = event.cardID { hits [id, default: 0] += event.amount ?? 0 }
+            case .shieldBroken: if let id = event.cardID { shieldHits.insert (id) }
+            case .heroDamaged:  heroHits [event.side, default: 0] += event.amount ?? 0
+            default: break
+            }
+        }
+        if !shieldHits.isEmpty { Feedback.shared.play (.shield) }
+        if !hits.isEmpty || !heroHits.isEmpty { Feedback.shared.play (.hit) }
+        if first (.attacked) != nil || !hits.isEmpty || !heroHits.isEmpty || !shieldHits.isEmpty {
+            withAnimation (.spring (duration: 0.25)) { lungingID = nil }
+            guard await pause (0.45) else { return }
+        }
+
+        // 3. The new position.
+        withAnimation (.spring (duration: 0.35)) {
+            match = next
+            hits = [:]; shieldHits = []; heroHits = [:]
+        }
+        if first (.died) != nil { Feedback.shared.play (.death) }
+        else if first (.heroHealed) != nil { Feedback.shared.play (.heal) }
+        else if first (.turnStarted)?.side == mySide { Feedback.shared.play (.turn) }
+
+        if let winner = next.winner { finish (won: winner == mySide) }
+        if next.active != mySide { _ = await pause (0.25) }
+    }
+
+    private func finish (won: Bool) {
+        guard !hasRecordedResult else { return }
+        hasRecordedResult = true
+        clearSelection ()
+        PlayerStats.record (won: won)
+        Feedback.shared.play (won ? .win : .lose)
+    }
+
+    private func announce (_ events: [GameEvent]) {
+        let lines = events.compactMap { $0.text (for: mySide) }
+        guard !lines.isEmpty else { return }
+        log.append (contentsOf: lines)
+        message = lines.suffix (2).joined (separator: " ")
+    }
+}

@@ -12,7 +12,7 @@ import Foundation
 /// be serialised to JSON for Firebase multiplayer sync and local persistence.
 /// Conforms to `RawRepresentable` (via `String`) so the encoded value is a
 /// human-readable string rather than an opaque integer.
-enum CardType: String, Codable {
+nonisolated enum CardType: String, Codable, CaseIterable {
     case god, hero, monster, spell
 
     // MARK: Display
@@ -53,87 +53,44 @@ enum CardType: String, Codable {
 }
 
 // MARK: - Card
-/// The core data model for a single card in OLYMPUS.
+/// A single card instance.
 ///
-/// A `Card` is immutable at the collection level (name, type, costs, description)
-/// but carries mutable in-game state (`currentAttack`, `currentHealth`, `canAttack`)
-/// so that buffs, debuffs, and summoning-sickness tracking can be applied during
-/// a match without creating separate wrapper types.
-///
-/// Conforms to `Identifiable` so SwiftUI `ForEach` loops can diff card lists
-/// efficiently. Conforms to `Codable` for Firebase real-time database sync,
-/// allowing the full game state — including mid-combat stat changes — to be
-/// serialised and broadcast to the opponent each turn.
-struct Card: Identifiable, Codable {
+/// The printed values (`attack`, `health`, ...) never change. Everything that can
+/// happen to a card during a match is stored as a separate modifier, so putting a
+/// card back in the discard pile is just `fresh ()`. Nothing has to be undone by hand.
+nonisolated struct Card: Identifiable, Codable, Equatable {
 
-    // MARK: Identity
+    // MARK: Printed values
 
-    /// A UUID string assigned at initialisation time. Unique per card *instance*
-    /// rather than per card *definition*, so two copies of "Zeus" in the same deck
-    /// are distinguishable by the game engine and by SwiftUI's diffing algorithm.
+    /// Unique per card *instance*, so two Soldiers on the same board are distinct.
     var id: String
-
-    // MARK: Static Properties
-    // These values come from the card definition and never change during a match.
-
-    /// The display name of the card (e.g. "Zeus", "Lightning Bolt").
     let name: String
-
-    /// The card's classification, which governs its border colours, grid filtering,
-    /// and whether combat stats are shown in the UI.
     let type: CardType
-
-    /// The amount of mana required to play this card. Mana increases by one each
-    /// turn (capped at 10), so higher-cost cards represent a strategic investment
-    /// in waiting for the right moment.
     let manaCost: Int
-
-    /// The name of the image asset in the asset catalogue used for card artwork.
-    /// When no matching asset is found, `CardView` falls back to a type-appropriate
-    /// SF Symbol placeholder so the layout never breaks during development.
     let imageName: String
-
-    /// A one-sentence description of the card's passive, triggered, or on-play ability.
-    /// Spell cards use this exclusively (they have no attack/health stats).
     let description: String
+    let attack: Int?
+    let health: Int?
 
-    // MARK: Base Combat Stats
-    // Optional because spell cards have no board presence and therefore no combat stats.
+    // MARK: Match modifiers
 
-    /// The base attack value from the card definition. Stored separately from
-    /// `currentAttack` so that temporary buffs (e.g. Prometheus's Fire) can be
-    /// reversed at end-of-turn without losing the original value.
-    var attack: Int?
-
-    /// The base health value from the card definition. Stored separately from
-    /// `currentHealth` for the same reason as `attack`.
-    var health: Int?
-
-    // MARK: In-Game State
-    // Mutable values that reflect the card's current condition on the board.
-
-    /// The card's attack power as it stands right now, accounting for any buffs
-    /// or debuffs applied this match. Initialised to `attack` when the card is created.
-    var currentAttack: Int?
-
-    /// The card's remaining health on the board. Decremented when the card takes
-    /// damage; the card is destroyed and removed from the board when this reaches 0.
-    var currentHealth: Int?
-
-    /// Tracks whether this creature is eligible to attack this turn.
-    /// Set to `false` when a card is first played (summoning sickness) and flipped
-    /// to `true` at the start of the owning player's next turn. Also reset to `false`
-    /// after the card has attacked once, enforcing the one-attack-per-turn rule.
+    /// Damage taken this turn. Creatures heal fully at the end of every turn.
+    var damage: Int = 0
+    /// Permanent extra health from Shield of Sparta.
+    var healthBonus: Int = 0
+    /// Temporary attack from Prometheus's Fire. Cleared at the end of the turn.
+    var fireBonus: Int = 0
+    /// `true` when the creature may attack this turn.
     var canAttack: Bool = false
+    /// Athena's Divine Shield is up.
+    var isShielded: Bool = false
+    /// Sisyphus's Burden: this creature sits out its owner's next turn.
+    var isBurdened: Bool = false
+    /// Tokens (soldiers, pigs, extra heads) vanish on death instead of entering the discard pile.
+    var isToken: Bool = false
 
-    // MARK: Initialiser
-
-    /// Creates a new `Card` instance with a freshly generated UUID.
-    ///
-    /// `currentAttack` and `currentHealth` are seeded from `attack` and `health`
-    /// so that in-game mutations always have valid starting values without requiring
-    /// the caller to pass redundant arguments.
-    init (name: String, type: CardType, manaCost: Int, imageName: String, description: String, attack: Int? = nil, health: Int? = nil) {
+    init (name: String, type: CardType, manaCost: Int, imageName: String, description: String,
+          attack: Int? = nil, health: Int? = nil, isToken: Bool = false) {
         self.id = UUID ().uuidString
         self.name = name
         self.type = type
@@ -142,15 +99,49 @@ struct Card: Identifiable, Codable {
         self.description = description
         self.attack = attack
         self.health = health
-        self.currentAttack = attack
-        self.currentHealth = health
+        self.isToken = isToken
+        self.isShielded = name == "Athena"
+    }
+
+    // MARK: Derived values
+
+    var isCreature: Bool { type != .spell }
+    var maxHealth: Int { (health ?? 0) + healthBonus }
+    var currentHealth: Int { maxHealth - damage }
+
+    /// The same card with every match modifier removed.
+    func fresh () -> Card {
+        var c = self
+        c.damage = 0
+        c.healthBonus = 0
+        c.fireBonus = 0
+        c.canAttack = false
+        c.isBurdened = false
+        c.isShielded = name == "Athena"
+        return c
+    }
+}
+
+// MARK: - Tokens
+nonisolated extension Card {
+    static func soldier () -> Card {
+        Card (name: "Soldier", type: .monster, manaCost: 1, imageName: "soldier", description: "A 1/1 Trojan soldier.", attack: 1, health: 1, isToken: true)
+    }
+    static func pig () -> Card {
+        Card (name: "Pig", type: .monster, manaCost: 1, imageName: "pig", description: "A transformed 1/1 pig.", attack: 1, health: 1, isToken: true)
+    }
+    static func hydraHead () -> Card {
+        Card (name: "Hydra Head", type: .monster, manaCost: 1, imageName: "hydra_head", description: "A 2/1 Hydra Head.", attack: 2, health: 1, isToken: true)
+    }
+    static func cerberusHead () -> Card {
+        Card (name: "Cerberus", type: .monster, manaCost: 4, imageName: "cerberus", description: "One of three 2/2 heads.", attack: 2, health: 2, isToken: true)
     }
 }
 
 // MARK: - Card Collection
-extension Card {
+nonisolated extension Card {
 
-    /// The complete, canonical set of 30 cards available in OLYMPUS.
+    /// The complete, canonical set of 28 cards available in OLYMPUS.
     ///
     /// Both players draw from this shared pool, so balance is purely a function
     /// of card design rather than deck-building. The distribution is:
@@ -159,18 +150,17 @@ extension Card {
     /// - **6 Monsters** — Low-to-mid cost (1–4), efficient bodies with situational abilities.
     /// - **10 Spells** — Instant effects with no board presence; range from removal to healing.
     ///
-    /// Defined as a static constant so the collection is allocated once and shared
-    /// across all call sites (card library view, deck shuffling, game state init).
+    /// Decks must be built with `newDeck ()`, which gives every copy its own id.
     static let allCards: [Card] = [
 
         // MARK: Gods (6 cards)
         // The rarest tier. High mana investment is offset by board-wide or
         // persistent effects that can swing the game when played at the right moment.
         Card (name: "Zeus",     type: .god,     manaCost: 5, imageName: "zeus",     description: "When played, deal 2 damage to all enemy creatures.", attack: 4, health: 6),
-        Card (name: "Poseidon", type: .god,     manaCost: 6, imageName: "poseidon", description: "Your creatures can't be targeted by spells.",          attack: 3, health: 8),
-        Card (name: "Ares",     type: .god,     manaCost: 7, imageName: "ares",     description: "All your creatures gain +1 attack.",                   attack: 6, health: 5),
-        Card (name: "Athena",   type: .god,     manaCost: 5, imageName: "athena",   description: "Divine Shield: ignores the first damage taken.",        attack: 3, health: 7),
-        Card (name: "Hades",    type: .god,     manaCost: 8, imageName: "hades",    description: "When an enemy creature dies, gain 2 health.",           attack: 5, health: 5),
+        Card (name: "Poseidon", type: .god,     manaCost: 6, imageName: "poseidon", description: "Enemy spells can't affect your creatures.",          attack: 3, health: 8),
+        Card (name: "Ares",     type: .god,     manaCost: 7, imageName: "ares",     description: "Your other creatures have +1 attack.",                   attack: 6, health: 5),
+        Card (name: "Athena",   type: .god,     manaCost: 5, imageName: "athena",   description: "Divine Shield: ignores the first hit she takes.",        attack: 3, health: 7),
+        Card (name: "Hades",    type: .god,     manaCost: 8, imageName: "hades",    description: "When an enemy creature dies, heal your hero for 2.",           attack: 5, health: 5),
         Card (name: "Apollo",   type: .god,     manaCost: 6, imageName: "apollo",   description: "At the start of your turn, heal your hero for 2.",      attack: 2, health: 6),
 
         // MARK: Heroes (6 cards)
@@ -178,16 +168,16 @@ extension Card {
         // strategic timing — whether that's immediate removal, card advantage, or aggression.
         Card (name: "Achilles", type: .hero,    manaCost: 4, imageName: "achilles", description: "Deals double damage but takes double damage.",          attack: 5, health: 3),
         Card (name: "Odysseus", type: .hero,    manaCost: 3, imageName: "odysseus", description: "When played, look at the top 2 cards and pick one.",    attack: 2, health: 4),
-        Card (name: "Heracles", type: .hero,    manaCost: 4, imageName: "heracles", description: "Destroy one enemy creature with 2 or less health.",     attack: 4, health: 4),
+        Card (name: "Heracles", type: .hero,    manaCost: 4, imageName: "heracles", description: "When played, destroy an enemy with 2 or less health.",     attack: 4, health: 4),
         Card (name: "Perseus",  type: .hero,    manaCost: 3, imageName: "perseus",  description: "Can attack immediately the turn he's played.",          attack: 3, health: 3),
-        Card (name: "Leonidas", type: .hero,    manaCost: 4, imageName: "leonidas", description: "Adjacent creatures take half damage.",                  attack: 2, health: 6),
+        Card (name: "Leonidas", type: .hero,    manaCost: 4, imageName: "leonidas", description: "Adjacent creatures take half combat damage.",                  attack: 2, health: 6),
         Card (name: "Medea",    type: .hero,    manaCost: 3, imageName: "medea",    description: "Spells you cast cost 1 less mana.",                     attack: 2, health: 3),
 
         // MARK: Monsters (6 cards)
         // Efficient early-to-mid game threats. Several have mechanics that
         // punish opponents for ignoring them (Minotaur taunt, Medusa retaliation).
-        Card (name: "Minotaur", type: .monster, manaCost: 3, imageName: "minotaur", description: "Must be attacked before heroes or gods.",              attack: 3, health: 4),
-        Card (name: "Cerberus", type: .monster, manaCost: 4, imageName: "cerberus", description: "Summons 3 separate 2/2 creatures instead of one.",     attack: 2, health: 2),
+        Card (name: "Minotaur", type: .monster, manaCost: 3, imageName: "minotaur", description: "Taunt: enemies must attack him first.",              attack: 3, health: 4),
+        Card (name: "Cerberus", type: .monster, manaCost: 4, imageName: "cerberus", description: "Arrives as three separate 2/2 heads.",     attack: 2, health: 2),
         Card (name: "Medusa",   type: .monster, manaCost: 3, imageName: "medusa",   description: "Any creature that attacks her is destroyed.",           attack: 1, health: 4),
         Card (name: "Hydra",    type: .monster, manaCost: 4, imageName: "hydra",    description: "When destroyed, summons two 2/1 Hydra Heads.",          attack: 4, health: 3),
         Card (name: "Cyclops",  type: .monster, manaCost: 2, imageName: "cyclops",  description: "A powerful brute with no special ability.",             attack: 3, health: 2),
@@ -208,4 +198,14 @@ extension Card {
         Card (name: "Necromancy",          type: .spell, manaCost: 5, imageName: "spell_necromancy", description: "Bring back any creature from your discard pile."),
         Card (name: "Olympian Blessing",   type: .spell, manaCost: 3, imageName: "spell_blessing",   description: "Heal your hero for 5."),
     ]
+
+    /// A shuffled deck holding one copy of every card. Each copy gets a new id so
+    /// the two players' cards can never be confused with each other.
+    static func newDeck () -> [Card] {
+        allCards.map { card in
+            var c = card
+            c.id = UUID ().uuidString
+            return c
+        }.shuffled ()
+    }
 }

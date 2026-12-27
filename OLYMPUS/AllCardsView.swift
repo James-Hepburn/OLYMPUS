@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - AllCardsView
 /// The card library screen, accessible from the main menu.
-/// Displays the full collection of 30 cards in a responsive grid and supports
+/// Displays the full collection of 28 cards in a responsive grid and supports
 /// filtering by card type (Gods, Heroes, Monsters, Spells).
 ///
 /// Tapping any card presents a `CardDetailView` modal with an enlarged card
@@ -43,7 +43,7 @@ struct AllCardsView: View {
     var body: some View {
         ZStack {
             // Full-bleed dark background consistent with the app's visual theme.
-            Color (hex: "111111").ignoresSafeArea ()
+            Color.night.ignoresSafeArea ()
 
             VStack (spacing: 0) {
 
@@ -93,7 +93,7 @@ struct AllCardsView: View {
                 }
             }
         }
-        .navigationTitle ("All Cards")
+        .navigationTitle ("Card Collection")
         .navigationBarTitleDisplayMode (.inline)
         .toolbarColorScheme (.dark, for: .navigationBar)
         // Sheet is bound to `selectedCard` — SwiftUI presents it automatically when
@@ -161,20 +161,13 @@ struct CardDetailView: View {
 
     // MARK: Computed Properties
 
-    /// Constructs a diagonal linear gradient from the card type's two border colours.
-    /// Used to stroke the stat-block container, giving each card type a distinct
-    /// visual identity in the detail panel (gold for gods, silver for heroes, etc.).
-    var borderGradient: LinearGradient {
-        let colors = card.type.borderColors.map { Color (hex: $0) }
-        return LinearGradient (colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
 
     // MARK: Body
 
     var body: some View {
         ZStack {
             // Consistent dark background matching the rest of the app.
-            Color (hex: "111111").ignoresSafeArea ()
+            Color.night.ignoresSafeArea ()
 
             VStack (spacing: 24) {
 
@@ -183,107 +176,18 @@ struct CardDetailView: View {
                 // to 2× so the artwork and inline stats are clearly visible.
                 // Extra bottom padding compensates for the scale transform expanding
                 // the card's visual footprint downward.
-                CardView (card: card)
-                    .scaleEffect (2.0)
-                    .padding (.top, 40)
-                    .padding (.bottom, 80)
+                CardView (card: card, width: 230)
+                    .padding (.top, 36)
 
-                // MARK: Stat Block
-                // A frosted-glass-style container that groups the card name, type badge,
-                // description, and numeric stats. The gradient border matches the card's
-                // type colours so the panel feels visually connected to the card above it.
-                VStack (alignment: .leading, spacing: 12) {
+                Spacer ()
 
-                    // Card name (large) and type badge side-by-side.
-                    HStack {
-                        Text (card.name)
-                            .font (.system (size: 28, weight: .heavy))
-                            .foregroundColor (.white)
-                        Spacer ()
-                        // Type label pill — outlined in the primary border colour of the
-                        // card's type to mirror the card's own aesthetic.
-                        Text (card.type.label.uppercased ())
-                            .font (.system (size: 13, weight: .bold))
-                            .foregroundColor (Color (hex: card.type.borderColors [0]))
-                            .padding (.horizontal, 10)
-                            .padding (.vertical, 4)
-                            .overlay (
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke (Color (hex: card.type.borderColors [0]), lineWidth: 1)
-                            )
-                    }
-
-                    Divider ().background (Color.white.opacity (0.2))
-
-                    // Full ability / flavour description pulled directly from the card model.
-                    Text (card.description)
-                        .font (.system (size: 15))
-                        .foregroundColor (.white.opacity (0.85))
-                        .multilineTextAlignment (.leading)
-
-                    // MARK: Stats Row
-                    // Creature cards (non-spells) expose Attack, Health, and Mana Cost.
-                    // Spell cards have no combat stats, so only Mana Cost is shown.
-                    if card.type != .spell, let atk = card.attack, let hp = card.health {
-                        HStack (spacing: 24) {
-                            // Attack — orange to convey offensive power.
-                            HStack (spacing: 6) {
-                                Image (systemName: "bolt.fill").foregroundColor (.orange)
-                                Text ("Attack: \(atk)")
-                                    .font (.system (size: 15, weight: .semibold))
-                                    .foregroundColor (.orange)
-                            }
-                            // Health — red to signal vitality / survivability.
-                            HStack (spacing: 6) {
-                                Image (systemName: "heart.fill").foregroundColor (.red)
-                                Text ("Health: \(hp)")
-                                    .font (.system (size: 15, weight: .semibold))
-                                    .foregroundColor (.red)
-                            }
-                            // Mana cost — blue, the universal colour for mana in the app.
-                            HStack (spacing: 6) {
-                                Image (systemName: "drop.fill").foregroundColor (Color (hex: "1a6fd4"))
-                                Text ("Mana: \(card.manaCost)")
-                                    .font (.system(size: 15, weight: .semibold))
-                                    .foregroundColor (Color (hex: "1a6fd4"))
-                            }
-                        }
-                    } else {
-                        // Spell cards only display mana cost since they have no board presence.
-                        HStack (spacing: 6) {
-                            Image (systemName: "drop.fill").foregroundColor (Color (hex: "1a6fd4"))
-                            Text ("Mana Cost: \(card.manaCost)")
-                                .font (.system (size: 15, weight: .semibold))
-                                .foregroundColor (Color (hex: "1a6fd4"))
-                        }
-                    }
-                }
-                .padding (20)
-                .background (Color.white.opacity (0.05))
-                .cornerRadius (14)
-                // Gradient border derived from the card's type colours, matching the
-                // card preview above for visual cohesion.
-                .overlay (
-                    RoundedRectangle (cornerRadius: 14)
-                        .strokeBorder (borderGradient, lineWidth: 1.5)
-                )
-                .padding (.horizontal)
-
-                // MARK: Dismiss Button
-                // Calls the SwiftUI environment dismiss action to close the sheet cleanly.
                 Button ("Close") { dismiss () }
-                    .font (.system (size: 16, weight: .semibold))
-                    .foregroundColor (.white)
-                    .frame (width: 140, height: 44)
-                    .background (Color.red.opacity (0.25))
-                    .cornerRadius (10)
-                    .overlay (
-                        RoundedRectangle (cornerRadius: 10)
-                            .stroke (Color.red, lineWidth: 1.5)
-                    )
+                    .buttonStyle (OlympusButtonStyle (compact: true))
                     .padding (.bottom, 30)
             }
         }
+        .presentationDetents ([.height (520)])
+        .preferredColorScheme (.dark)
     }
 }
 

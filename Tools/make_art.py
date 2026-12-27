@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Builds the game's artwork from the hand-drawn sprites in Tools/sprites.
+
+Each 96x96 sprite is cut from its flat background, given an outline and shading,
+enlarged by a whole number (so pixels stay square) and placed on a themed scene.
+Also draws the app icon and the menu and board backdrops.
+
+To add a card: put NAME.png in Tools/sprites, add a line to CARDS, run
+    python3 Tools/make_art.py        (needs Pillow)
+"""
+import json, math, random
+from pathlib import Path
+from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parent.parent
+ASSETS = ROOT / "OLYMPUS/Assets.xcassets"
+SPRITES = Path(__file__).resolve().parent / "sprites"
+N, BLOCK = 64, 3          # scene is 64x64 "pixels", each drawn 3x3 -> 192x192
+SIZE = N * BLOCK
+
+def rgb(h): return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+def mix(a, b, t): return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+BAYER = [[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]]
+
+# ---------------------------------------------------------------- scene parts
+
+def gradient(im, colors, y0=0, y1=None):
+    """Vertical bands of colour with ordered dithering between them."""
+    w, h = im.size; y1 = y1 or h; px = im.load(); cs = [rgb(c) for c in colors]
+    for y in range(y0, y1):
+        t = (y - y0) / max(1, y1 - y0 - 1) * (len(cs) - 1)
+        for x in range(w):
+            k = int(t); f = t - k
+            px[x, y] = cs[min(len(cs)-1, k + (f > (BAYER[y%4][x%4] + .5) / 16))]
+
+def glow(im, cx, cy, r, color, strength=.8):
+    px = im.load(); c = rgb(color); w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            d = math.hypot(x - cx, y - cy) / r
+            if d < 1:
+                t = round((1 - d) * 4 + BAYER[y%4][x%4] / 16 - .5) / 4
+                px[x, y] = mix(px[x, y], c, max(0, min(1, t)) * strength)
+
+def rays(im, cx, cy, color, n=12, strength=.22):
+    px = im.load(); c = rgb(color); w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            if math.sin(math.atan2(y - cy, x - cx) * n) > .25: px[x, y] = mix(px[x, y], c, strength)
+
+def swirl(im, cx, cy, color, strength=.35, arms=3):
+    px = im.load(); c = rgb(color); w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            d = math.hypot(x - cx, y - cy)
+            if math.sin(math.atan2(y - cy, x - cx) * arms + d * .28) > .45: px[x, y] = mix(px[x, y], c, strength)
+
+def stars(im, n, rnd, y1, color="fff4d0"):
+    px = im.load()
+    for _ in range(n):
+        x, y = rnd.randrange(im.width), rnd.randrange(y1)
+        px[x, y] = mix(px[x, y], rgb(color), rnd.choice([.4, .7, 1]))
+
+def ridge(im, base, amp, color, rnd, step=9, top=None):
+    """Jagged mountains, with a lit left edge."""
+    px = im.load(); w, h = im.size; pts = []; x = -step
+    while x < w + step * 2: pts.append((x, base - rnd.random() * amp)); x += step
+    c, t = rgb(color), rgb(top) if top else None
+    for x in range(w):
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            if ax <= x < bx:
+                y0 = round(ay + (by - ay) * (x - ax) / (bx - ax))
+                for y in range(max(0, y0), h): px[x, y] = t if t and y - y0 < 2 else c
+
+def ground(im, y0, color, rnd, flecks=60):
+    d = ImageDraw.Draw(im); w, h = im.size; c = rgb(color)
+    d.rectangle([0, y0, w, h], fill=c); d.line([0, y0, w, y0], fill=mix(c, (255,255,255), .22))
+    for _ in range(flecks):
+        x, y = rnd.randrange(w), rnd.randrange(y0 + 1, h)
+        d.line([x, y, x + rnd.randrange(1, 4), y], fill=mix(c, rnd.choice([(0,0,0), (255,255,255)]), .16))
+
+def cloud(im, x, y, w, color):
+    d = ImageDraw.Draw(im); c = rgb(color)
+    d.rectangle([x, y, x + w, y + 2], fill=c)
+    d.rectangle([x + w//5, y - 2, x + w*3//5, y], fill=c); d.rectangle([x + w//3, y - 4, x + w//2, y], fill=c)
+    d.line([x, y + 3, x + w, y + 3], fill=mix(c, (0,0,40), .25))
+
+def column(im, x, y0, y1, color, w=8, broken=False):
+    d = ImageDraw.Draw(im); c = rgb(color); hi, lo = mix(c, (255,255,255), .25), mix(c, (0,0,0), .35)
+    d.rectangle([x, y0, x + w - 1, y1], fill=c)
+    for i in range(1, w, 3): d.line([x + i, y0, x + i, y1], fill=lo)
+    d.line([x, y0, x, y1], fill=hi)
+    if broken:
+        for i in range(w): d.line([x + i, y0 - (i * 5) % 4, x + i, y0], fill=c)
+    else: d.rectangle([x - 2, y0 - 3, x + w + 1, y0 - 1], fill=hi)
+    d.rectangle([x - 2, y1 - 2, x + w + 1, y1], fill=hi)
+
+def waves(im, y0, colors, foam="d8f4ff"):
+    px = im.load(); w, h = im.size
+    for k, c in enumerate(colors):
+        for x in range(w):
+            y = y0 + k * 7 + round(2 * math.sin(x / 5 + k * 2))
+            for yy in range(y, h): px[x, yy] = rgb(c)
+            if (x + k * 5) % 11 < 6 and y < h: px[x, y] = mix(rgb(c), rgb(foam), .8)
+
+def flames(im, y0, colors, rnd, height=16):
+    px = im.load(); w, h = im.size
+    for k, c in enumerate(colors):
+        phase = rnd.random() * 9
+        for x in range(w):
+            t = abs(math.sin(x / 4.3 + phase)) * .65 + abs(math.sin(x / 2.1 + phase * 2)) * .35
+            for y in range(max(0, round(y0 + k * 5 - t * (height - k * 3))), h): px[x, y] = rgb(c)
+
+def bricks(im, color, y1):
+    d = ImageDraw.Draw(im); lo = mix(rgb(color), (0,0,0), .4)
+    d.rectangle([0, 0, im.width, y1], fill=rgb(color))
+    for r, y in enumerate(range(0, y1, 7)):
+        d.line([0, y, im.width, y], fill=lo)
+        for x in range(-6 + (r % 2) * 7, im.width, 14): d.line([x, y, x, y + 6], fill=lo)
+
+# ---------------------------------------------------------------- scenes
+
+def sky(im, r):        gradient(im, ["2f6fc4","6aaee8","bfe3f7","fbe9c0"]); cloud(im,2,16,22,"ffffff"); cloud(im,42,25,20,"ffffff"); cloud(im,-6,50,34,"f4f0ff"); cloud(im,36,56,36,"f4f0ff")
+def storm(im, r):
+    gradient(im, ["141b3a","26356b","4a5fa0","7f8fc4"]); glow(im,32,26,34,"cfe0ff",.6); cloud(im,-4,14,30,"39477c"); cloud(im,38,10,34,"39477c")
+    d = ImageDraw.Draw(im); d.line([(54,14),(49,25),(54,27),(47,42)], fill=(255,240,150))
+def sunrise(im, r):    gradient(im, ["3b5fb0","e58a4e","ffc861","fff0b0"]); rays(im,32,34,"fff6c8",10,.35); glow(im,32,34,24,"fffbe0",.8); ground(im,54,"6d8a3a",r)
+def temple(im, r):     gradient(im, ["5a4a9c","a56fb5","f0a98c","ffdca0"]); [column(im,x,10,54,"d9cdbd") for x in (2,54)]; ground(im,54,"9c8a78",r)
+def sea(im, r):        gradient(im, ["1d3f7a","3f86bf","9fd8e6"],0,40); waves(im,34,["2c7cb8","205f9c","17467c","10305c"])
+def nightsea(im, r):   gradient(im, ["0e1236","2a2a66","6a4a8c"],0,42); stars(im,40,r,34); glow(im,50,11,11,"fff2c4",1); waves(im,40,["23407c","1a2f62","111f48"])
+def underworld(im, r): gradient(im, ["12060f","2e0a22","6b1230","b02a2a"]); ridge(im,40,16,"1d0a18",r,7,"4a1530"); flames(im,60,["7a1a2c","d0452a","f59a3a"],r,14)
+def graveyard(im, r):
+    gradient(im, ["0b1a1f","17343a","2f5f52"]); glow(im,14,12,9,"d8f0c8",1); ground(im,50,"1f2a20",r)
+    d = ImageDraw.Draw(im)
+    for x, h in ((3,14),(52,17)): d.rectangle([x,50-h,x+8,50],fill=(86,98,96)); d.rectangle([x+1,49-h,x+7,50-h],fill=(86,98,96)); d.line([x,50-h,x,50],fill=(130,145,140))
+def battlefield(im, r):gradient(im, ["3a0f1c","8a2424","d9642e","f7b25a"]); glow(im,32,38,26,"ffe0a0",.6); ridge(im,48,12,"4c1a20",r,8); ground(im,52,"5e3524",r)
+def aegean(im, r):     gradient(im, ["2b6fb0","7fc0dc","f6e3b0"]); ridge(im,44,10,"7a86a8",r,10,"a9b4cc"); ground(im,50,"c69a5c",r)
+def cave(im, r):       gradient(im, ["17121f","2b2136","4a3850"]); glow(im,32,34,30,"e08a3c",.5); ridge(im,60,8,"1a1420",r,6,"3a2c40"); [ImageDraw.Draw(im).polygon([(x,0),(x+6,0),(x+3,r.randrange(8,18))],fill=(18,13,24)) for x in range(0,64,8)]
+def labyrinth(im, r):  bricks(im,"6d4a34",52); glow(im,32,28,30,"ffb050",.45); ground(im,52,"3c281e",r)
+def ruins(im, r):      gradient(im, ["1c2b3a","3a5560","8aa07a","d8c888"]); glow(im,32,34,34,"f4e8a8",.75); column(im,3,20,56,"9aa090",9,True); column(im,52,30,56,"9aa090",9,True); ground(im,55,"4c5a3c",r)
+def swamp(im, r):      gradient(im, ["10231f","1f4a3c","5a8a4a","b8c060"]); ridge(im,44,14,"173026",r,6); waves(im,46,["2c5a44","1f4436","152f28"],"a8d890")
+def witchcraft(im, r): gradient(im, ["1a0a2e","3a1460","7a2a8c"]); swirl(im,32,32,"d65cff",.3); glow(im,32,34,24,"8cffb0",.45); stars(im,24,r,64,"d8ffd8")
+def oracle(im, r):     gradient(im, ["0c1038","2a1c6a","5a34a0"]); swirl(im,32,30,"7fb8ff",.3,4); glow(im,32,30,28,"bfe0ff",.6); stars(im,40,r,64)
+def curse(im, r):      gradient(im, ["2a0820","5e1240","a02a58"]); swirl(im,32,32,"ff7ab0",.28,5); glow(im,32,32,26,"ffc0dc",.4)
+def firelight(im, r):  gradient(im, ["1a0a14","4a1420","a83a1c","f08a2c"]); glow(im,22,18,26,"ffd060",.75); flames(im,62,["8c2418","e0641e","ffc040"],r,14)
+def holy(im, r):       gradient(im, ["6a4a1c","c8923a","ffe08a","fff6d0"]); rays(im,32,22,"ffffff",12,.35); glow(im,32,22,20,"ffffff",.8)
+def bolt(im, r):       gradient(im, ["0c1030","1f2a6a","3f4fb0"]); rays(im,32,32,"8fa8ff",9,.25); glow(im,32,32,30,"dfe8ff",.75)
+def sparta(im, r):     gradient(im, ["3c0a10","7a141a","b02a24"]); rays(im,32,32,"f0a040",8,.22); glow(im,32,32,30,"ffb850",.5)
+def mountain(im, r):   gradient(im, ["2a3560","7a6a9c","e8a878","ffdca0"]); ridge(im,42,22,"5a5278",r,14,"8a80a8"); ground(im,54,"6e4a34",r)
+def troy(im, r):
+    gradient(im, ["101634","2a2c5c","6a4470","d07a5a"]); stars(im,30,r,30); d = ImageDraw.Draw(im); c=(58,40,58)
+    d.rectangle([0,34,64,54],fill=c); [d.rectangle([x,30,x+4,34],fill=c) for x in range(0,64,8)]
+    for x in (1,53): d.rectangle([x,22,x+9,54],fill=(74,50,68)); d.rectangle([x+3,30,x+5,34],fill=(255,190,90))
+    ground(im,54,"54382c",r)
+def farm(im, r):       gradient(im, ["5aa0d8","a8d8f0","f4f0c8"]); ridge(im,42,6,"7ab05a",r,12,"98c870"); ground(im,50,"8a5a3a",r); cloud(im,38,12,18,"ffffff")
+
+CARDS = {
+    "zeus": storm, "poseidon": sea, "ares": battlefield, "athena": temple, "hades": underworld, "apollo": sunrise,
+    "achilles": aegean, "odysseus": nightsea, "heracles": temple, "perseus": sky, "leonidas": battlefield, "medea": witchcraft,
+    "minotaur": labyrinth, "cerberus": underworld, "medusa": ruins, "hydra": swamp, "hydra_head": swamp, "cyclops": cave, "harpy": storm,
+    "soldier": troy, "pig": farm,
+    "spell_bolt": bolt, "spell_tide": nightsea, "spell_trojan": troy, "spell_oracle": oracle, "spell_fire": firelight,
+    "spell_shield": sparta, "spell_circe": curse, "spell_sisyphus": mountain, "spell_necromancy": graveyard, "spell_blessing": holy,
+}
+
+# These stand on the ground and get a shadow.
+GROUNDED = {"ares", "athena", "hades", "apollo", "heracles", "minotaur", "cerberus", "cyclops", "soldier", "pig", "spell_trojan"}
+
+# ---------------------------------------------------------------- sprites
+
+def cut_out(im):
+    im = im.convert("RGBA"); bg = im.getpixel((0, 0)); px = im.load()
+    for y in range(im.height):
+        for x in range(im.width):
+            if px[x, y] == bg: px[x, y] = (0, 0, 0, 0)
+    return im
+
+# The harpy was only a pair of wings. This is the rest of her.
+HARPY = """
+....hhhhhh....
+...hhhhhhhh...
+..hhhhsshhhh..
+..hhsssssshh..
+..hhsesseshh..
+..hhsssssshh..
+..hhhssss.hh..
+..hh..ss..hh..
+...ssssssss...
+..ssffffffss..
+..s.ffFFff.s..
+....fFffFf....
+....ffFFff....
+...ffFffFff...
+...fFffffFf...
+....ffFFff....
+....ff..ff....
+.....y..y.....
+.....y..y.....
+....yyyyyy....
+...y.y..y.y...
+"""
+def harpy(im):
+    key = {"h":"5a2438","s":"f2b890","e":"30101c","f":"9c5a3c","F":"c88a54","y":"f0b030"}
+    rows = HARPY.strip("\n").split("\n"); px = im.load()
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch != ".": px[48 - 7 + x, 34 + y] = rgb(key[ch]) + (255,)
+    return im
+
+def recolor(im, tint, lift=1.0):
+    """Turns greys into shades of `tint`; leaves real colours alone."""
+    px = im.load(); t = rgb(tint)
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = px[x, y]
+            if a and max(r, g, b) - min(r, g, b) < 24 and max(r, g, b) > 40:
+                k = r / 160 * lift; px[x, y] = tuple(min(255, round(c * k)) for c in t) + (a,)
+    return im
+
+FIX = {"harpy": harpy, "hydra": lambda im: recolor(im, "4fae5a"), "hydra_head": lambda im: recolor(im, "4fae5a")}
+
+def shade(im):
+    """Light from the top left: a lit edge, a shaded edge, and a dark outline."""
+    w, h = im.size; src = im.load(); out = Image.new("RGBA", (w, h)); dst = out.load()
+    solid = lambda x, y: 0 <= x < w and 0 <= y < h and src[x, y][3] > 0
+    dark = lambda x, y: solid(x, y) and max(src[x, y][:3]) < 45
+    inner = lambda x, y: solid(x, y) and not dark(x, y)
+    for y in range(h):
+        for x in range(w):
+            if inner(x, y):
+                c = src[x, y][:3]
+                if not inner(x+1, y) or not inner(x, y+1): c = mix(c, (30, 8, 50), .28)
+                elif not inner(x+2, y) or not inner(x, y+2): c = mix(c, (30, 8, 50), .13)
+                elif not inner(x-1, y) or not inner(x, y-1): c = mix(c, (255, 250, 225), .30)
+                dst[x, y] = c + (255,)
+            elif solid(x, y): dst[x, y] = (24, 12, 28, 255)
+            elif any(inner(x+a, y+b) for a, b in ((1,0),(-1,0),(0,1),(0,-1))): dst[x, y] = (24, 12, 28, 255)
+    return out
+
+def save_set(name, im):
+    d = ASSETS / f"{name}.imageset"; d.mkdir(exist_ok=True); im.save(d / f"{name}.png", optimize=True)
+    (d / "Contents.json").write_text(json.dumps({"images": [{"filename": f"{name}.png", "idiom": "universal"}],
+        "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+
+def card(name, scene):
+    im = Image.new("RGB", (N, N)); scene(im, random.Random(name))
+    im = im.resize((SIZE, SIZE), 0).convert("RGBA")
+    raw = cut_out(Image.open(SPRITES / f"{name}.png"))
+    sp = shade(FIX.get(name, lambda i: i)(raw)); cut = sp.getbbox(); sp = sp.crop(cut)
+    # Cards crop the art to 4:3, so keep the figure inside roughly the middle 144 rows.
+    k = max(1, int(min(146 / sp.height, 176 / sp.width)))
+    if name == "zeus": k = 2                                  # he runs off the bottom edge
+    sp = sp.resize((sp.width * k, sp.height * k), 0)
+    x, y = (SIZE - sp.width) // 2, (SIZE - sp.height) // 2
+    if name == "zeus": y = SIZE - sp.height
+    elif name in GROUNDED:
+        lay = Image.new("RGBA", im.size); fy, r = y + sp.height, sp.width * 2 // 5
+        ImageDraw.Draw(lay).ellipse([SIZE//2 - r, fy - 7, SIZE//2 + r, fy + 5], fill=(10, 4, 16, 95))
+        im.alpha_composite(lay)
+    im.alpha_composite(sp, (x, y)); save_set(name, im.convert("RGB"))
+
+# ---------------------------------------------------------------- backdrops and icon
+
+def temple_front(im, cx, base, w, color, lit):
+    d = ImageDraw.Draw(im); c, l = rgb(color), rgb(lit); h = w * 2 // 5
+    d.rectangle([cx - w//2 - 2, base - 2, cx + w//2 + 2, base], fill=c)
+    d.rectangle([cx - w//2, base - h, cx + w//2, base - 2], fill=mix(l, (90,30,20), .35))
+    for i in range(6):
+        x = cx - w//2 + round(i * (w - 3) / 5); d.rectangle([x, base - h, x + 2, base - 2], fill=c); d.line([x, base-h, x, base-2], fill=l)
+    d.rectangle([cx - w//2 - 1, base - h - 2, cx + w//2 + 1, base - h], fill=c)
+    d.polygon([(cx - w//2 - 1, base - h - 3), (cx + w//2 + 1, base - h - 3), (cx, base - h - 3 - w//5)], fill=c)
+    d.line([(cx - w//2 - 1, base - h - 3), (cx, base - h - 3 - w//5)], fill=l)
+
+def menu():
+    r = random.Random(7); im = Image.new("RGB", (160, 346))
+    gradient(im, ["0b0a22","1c1440","43205c","8a2c4c","d9603c","f8b060"], 0, 250); stars(im, 130, r, 150)
+    glow(im, 80, 205, 80, "ffd890", .55)
+    ridge(im, 236, 26, "5a2a54", r, 16, "8a4668")
+    d = ImageDraw.Draw(im); m = [(6,290),(40,238),(52,226),(60,212),(100,212),(110,228),(122,240),(158,290)]
+    d.polygon(m, fill=rgb("3a1c46")); d.line(m[:4], fill=rgb("a05a6c"), width=2)
+    temple_front(im, 80, 212, 38, "d8b48c", "fff0c0")
+    for x, y, w in ((-10,246,60),(98,252,70),(30,262,64),(-20,272,80),(90,278,90)): cloud(im, x, y, w, "7a3c62")
+    gradient(im, ["2a1238","160a22","0c0614"], 280, 346)
+    ridge(im, 296, 14, "160a22", r, 11)
+    save_set("menu_bg", im.resize((640, 1384), 0))
+
+def board():
+    r = random.Random(3); im = Image.new("RGB", (160, 346))
+    gradient(im, ["1a0a1c","3a1226","5c1c2c"], 0, 120); stars(im, 30, r, 40)
+    ridge(im, 118, 18, "260c1e", r, 13); gradient(im, ["2c1a2c","221830","161226"], 120, 346)
+    px = im.load(); d = ImageDraw.Draw(im)                    # marble floor in perspective
+    y, step = 120, 4.0
+    while y < 346: d.line([0, round(y), 160, round(y)], fill=rgb("3c2a44")); y += step; step *= 1.32
+    for k in range(-14, 15): d.line([80 + k * 9, 120, 80 + k * 34, 346], fill=rgb("3c2a44"))
+    for x in (4, 142): column(im, x, 24, 150, "4c3448", 13)
+    save_set("board_bg", im.resize((640, 1384), 0))
+
+def icon():
+    """A gold laurel around Zeus's bolt. 64x64 pixels, drawn at 16x."""
+    def art(bg):
+        im = Image.new("RGBA", (N, N))
+        if bg:
+            b = Image.new("RGB", (N, N)); gradient(b, ["1c0a3c","3a0f4a","6a1244","8c1a38"]); rays(b, 32, 31, "d8406a", 10, .2); glow(b, 32, 31, 21, "ff9a5a", .55)
+            im = b.convert("RGBA")
+        lay = Image.new("RGBA", (N, N)); d = ImageDraw.Draw(lay)
+        for side in (-1, 1):
+            for i in range(8):
+                a = math.radians(105 + i * 18.5); cx, cy = 32 + side * -math.cos(a) * 24, 31 + math.sin(a) * 23
+                t = a + math.pi / 2
+                for lean, col in ((-.75, "ffd24a"), (.75, "e09a20")):
+                    ex, ey = math.cos(t + lean), math.sin(t + lean)
+                    for s in range(6):
+                        w = [1, 2, 2, 2, 1, 0][s]; x, y = cx + side * -ex * s, cy + ey * s
+                        d.rectangle([round(x) - w//2, round(y) - w//2, round(x) - w//2 + w, round(y) - w//2 + w], fill=rgb(col) + (255,))
+        d.polygon([(35,16),(23,33),(30,33),(27,46),(42,28),(35,28),(40,16)], fill=rgb("fff3a0") + (255,))
+        d.polygon([(37,28),(42,28),(27,46),(30,38)], fill=rgb("ffc530") + (255,))
+        px, out = lay.load(), Image.new("RGBA", (N, N)); o = out.load()
+        for y in range(N):
+            for x in range(N):
+                if px[x, y][3]: o[x, y] = px[x, y]
+                elif any(0 <= x+a < N and 0 <= y+b < N and px[x+a, y+b][3] for a in (-1,0,1) for b in (-1,0,1)): o[x, y] = (44, 10, 40, 255)
+        im.alpha_composite(out); return im.resize((1024, 1024), 0)
+    d = ASSETS / "AppIcon.appiconset"
+    art(True).convert("RGB").save(d / "AppIcon.png", optimize=True)
+    art(False).save(d / "AppIcon-Dark.png", optimize=True)
+    g = art(False); a = g.getchannel("A"); l = g.convert("L"); Image.merge("RGBA", (l, l, l, a)).save(d / "AppIcon-Tinted.png", optimize=True)
+    def entry(f, look=None):
+        e = {"filename": f, "idiom": "universal", "platform": "ios", "size": "1024x1024"}
+        if look: e["appearances"] = [{"appearance": "luminosity", "value": look}]
+        return e
+    (d / "Contents.json").write_text(json.dumps({"images": [entry("AppIcon.png"), entry("AppIcon-Dark.png", "dark"), entry("AppIcon-Tinted.png", "tinted")],
+        "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+
+if __name__ == "__main__":
+    for name, scene in CARDS.items(): card(name, scene)
+    menu(); board(); icon()
