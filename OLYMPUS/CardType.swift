@@ -86,6 +86,8 @@ nonisolated struct Card: Identifiable, Codable, Equatable {
     var isShielded: Bool = false
     /// Sisyphus's Burden: this creature sits out its owner's next turn.
     var isBurdened: Bool = false
+    /// Deep snow (the fourth Labour): will also sit out its owner's next turn.
+    var isSnowed: Bool = false
     /// Permanent extra attack, from the Fury's and the Cretan Bull's own abilities.
     var attackBonus: Int = 0
     /// River Styx: survives the next time it would die.
@@ -126,6 +128,7 @@ nonisolated struct Card: Identifiable, Codable, Equatable {
         c.owner = nil
         c.canAttack = false
         c.isBurdened = false
+        c.isSnowed = false
         c.isShielded = name == "Athena"
         return c
     }
@@ -147,6 +150,10 @@ nonisolated extension Card {
     }
     static func bird () -> Card {
         Card (name: "Stymphalian Birds", type: .monster, manaCost: 3, imageName: "birds", description: "One of two 2/1 birds.", attack: 2, health: 1, isToken: true)
+    }
+    /// Clogs the hand in the fifth Labour.
+    static func filth () -> Card {
+        Card (name: "Filth", type: .spell, manaCost: 1, imageName: "spell_filth", description: "Does nothing. Play it to clear it out of your hand.", isToken: true)
     }
     /// Geryon's second and third bodies.
     static func geryon (_ size: Int) -> Card {

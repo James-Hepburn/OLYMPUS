@@ -1,6 +1,6 @@
 # OLYMPUS 4.0 plan
 
-Status: approved 27 December 2026. Steps 1 (cards) and 2 (decks and XP) are built. The card tables show the final numbers.
+Status: approved 27 December 2026. Steps 1 (cards), 2 (decks and XP) and 3 (the Twelve Labours) are built. The card tables show the final numbers.
 
 **The rule:** XP earns cards. Leagues depend only on online results. Boosters only speed up XP.
 
@@ -109,7 +109,7 @@ A map with 12 fights that open in order. Each uses the player's own deck, plays 
 
 | # | Labour | The twist | First-win XP |
 |---|---|---|---|
-| 1 | The Nemean Lion | A lion guards the enemy. Spells can't touch him. | 125 |
+| 1 | The Nemean Lion | A lion guards the enemy but never attacks. Spells can't touch him, and he must be attacked first. | 125 |
 | 2 | The Lernaean Hydra | The enemy grows a new Hydra Head every turn. | 150 |
 | 3 | The Ceryneian Hind | Win within 10 turns, or the hind escapes. | 175 |
 | 4 | The Erymanthian Boar | Deep snow: all creatures rest one extra turn. | 200 |
@@ -123,6 +123,7 @@ A map with 12 fights that open in order. Each uses the player's own deck, plays 
 | 12 | Cerberus | The first three creatures the enemy loses come back. | 400 |
 
 - **Three stars each:** win, win with 15 or more health, and a goal special to that fight. For the third Labour, for example, it's winning in 7 turns.
+- Difficulty, measured by the computer playing both sides (`sh Tests/labours.sh`): a careful player wins about 85% of the first Labour and 45 to 75% of the later ones.
 - Stars earn looks only: a card back at 12, a board at 24, and gold frames for the Labour cards at all 36.
 - Winning again gives normal XP for a match against the Hero.
 

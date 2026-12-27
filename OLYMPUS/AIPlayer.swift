@@ -98,7 +98,7 @@ nonisolated enum AIPlayer {
 
         var score = healthValue (me.health) - healthValue (them.health)
         score += boardValue (match, side) - boardValue (match, side.other)
-        score += 2.6 * Double (min (me.hand.count, 8))
+        score += 2.6 * Double (min (me.hand.filter { !$0.isToken }.count, 8))
 
         // Heroes can only be attacked across an empty board.
         let incoming = threat (match, side.other)

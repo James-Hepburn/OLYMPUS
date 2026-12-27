@@ -21,6 +21,13 @@ struct Demo: View {
         case "win":
             GameBoardView (mode: .ai (.god), position: match (
                 mine: ["Zeus", "Ares", "Achilles"], theirs: [], hand: ["Lightning Bolt", "Athena", "Hydra"], mana: 8, health: (12, 3)))
+        case "labour":
+            // One hit from winning the fourth Labour.
+            GameBoardView (mode: .labour (Labour.all [3]), position: {
+                var position = match (mine: ["Zeus", "Ares"], theirs: [], hand: ["Athena"], mana: 5, health: (22, 3))
+                position.labour = 4
+                return position
+            }())
         default:
             EmptyView ()
         }

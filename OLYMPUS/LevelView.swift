@@ -182,6 +182,8 @@ struct LookView: View {
 extension EnvironmentValues {
     /// The card frame look in use.
     @Entry var cardFrame = "frame_classic"
+    /// All 36 stars give the Labour cards gold frames.
+    @Entry var hasGoldLabours = false
 }
 
 // MARK: - GainView
@@ -200,7 +202,11 @@ struct GainView: View {
             LevelBar (profile: profile)
             if gain.to > gain.from {
                 Text ("Level \(gain.to)!").font (.system (size: 26, weight: .black, design: .serif)).foregroundStyle (.white)
-                HStack (spacing: 10) { ForEach (Array (gain.rewards.enumerated ()), id: \.offset) { reward ($0.element) } }
+            }
+            if gain.rewards.count > 2 {
+                ScrollView (.horizontal, showsIndicators: false) { rewards.padding (4) }.centeredWhenShort ()
+            } else if !gain.rewards.isEmpty { rewards }
+            if gain.to > gain.from {
                 if gain.boosters > 0 {
                     Label ("You also earned a booster", systemImage: "bolt.circle.fill").font (.footnote.weight (.semibold)).foregroundStyle (Color.gold)
                 }
@@ -210,10 +216,14 @@ struct GainView: View {
         }
     }
 
+    private var rewards: some View {
+        HStack (spacing: 10) { ForEach (Array (gain.rewards.enumerated ()), id: \.offset) { reward ($0.element) } }
+    }
+
     @ViewBuilder private func reward (_ reward: Reward) -> some View {
         switch reward {
         case .card (let name):
-            if let card = Card.named (name) { CardView (card: card, width: gain.rewards.count > 2 ? 88 : 112) }
+            if let card = Card.named (name) { CardView (card: card, width: 112) }
         case .look (let id):
             if let look = Look.named (id) {
                 VStack (spacing: 6) { LookView (look: look); Text (look.name).font (.caption.weight (.semibold)).foregroundStyle (.white) }

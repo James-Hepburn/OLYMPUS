@@ -60,10 +60,11 @@ final class Player: ObservableObject {
             let player = Player (defaults: nil, cloud: nil)
             player.profile.add (xp, to: .xp, device: player.device)
             if xp > 0 {
-                player.profile.add (14, to: .wins, device: player.device)
+                player.profile.add (18, to: .wins, device: player.device)
                 player.profile.add (5, to: .losses, device: player.device)
                 player.profile.reach (streak: 6)
                 player.local.streak = 4
+                for labour in Labour.all.prefix (UserDefaults.standard.integer (forKey: "testLabours")) { _ = player.profile.win (labour, stars: 3) }
                 if UserDefaults.standard.bool (forKey: "testBoost") { player.useBooster () }
             }
             return player
@@ -117,13 +118,16 @@ final class Player: ObservableObject {
     var streak: Int { local.streak }
     var played: Int { profile [.wins] + profile [.losses] }
 
-    func finish (won: Bool, xp: Int) -> Gain {
+    /// `stars` are the ones earned in this match, if it was one of the Labours.
+    func finish (won: Bool, xp: Int, labour: Labour? = nil, stars: Int = 0) -> Gain {
         let before = profile
+        var prizes: [Reward] = []
+        if let labour, won { prizes = profile.win (labour, stars: stars) }
         let gained = profile.finish (won: won, xp: xp, device: device)
         local.streak = won ? local.streak + 1 : 0
         profile.reach (streak: local.streak)
         save ()
-        return Gain (xp: gained, isDoubled: gained > xp, from: before.level, to: profile.level, laurels: profile.laurels - before.laurels)
+        return Gain (xp: gained, isDoubled: gained > xp, from: before.level, to: profile.level, laurels: profile.laurels - before.laurels, prizes: prizes)
     }
 
     func useBooster () {

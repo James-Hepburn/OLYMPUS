@@ -468,10 +468,16 @@ def spell_leash(a):
     for k in range(5): a.part(("a", STEEL, (58 + k * 5, 42 - k * 7, 67 + k * 5, 51 - k * 7), 0, 360, 2))
 
 
+def spell_filth(a):
+    a.part(("e", "5a3a1e", (14, 52, 82, 84)), ("e", "5a3a1e", (24, 36, 72, 70)), ("e", "5a3a1e", (36, 22, 60, 52)))
+    a.part(("e", "7a5230", (24, 56, 50, 72)), ("e", "7a5230", (32, 40, 54, 54)), ("e", "7a5230", (41, 26, 52, 38)), ("l", "c8a040", [(60, 76), (74, 66)], 2), ("l", "c8a040", [(22, 74), (34, 80)], 2), ("l", "c8a040", [(58, 48), (66, 56)], 2), line=False)
+    for x, y in ((18, 34), (76, 40), (66, 18)): a.part(("e", "3c3c44", (x, y, x + 5, y + 4))); a.part(("e", "dfeaf6", (x - 3, y - 4, x + 2, y)), ("e", "dfeaf6", (x + 3, y - 4, x + 8, y)), line=False)
+
+
 NEW = [hermes, artemis, hephaestus, dionysus, hera, aphrodite, atalanta, theseus, orpheus, jason, hector, ajax,
        centaur, griffin, sphinx, chimera, echidna, shade, charon, spell_styx, fury, persephone, thanatos,
        siren, triton, spell_whirlpool, scylla, charybdis, cetus,
-       nemean_lion, spell_lair, hind, boar, spell_alpheus, birds, bull, mares, hippolyta, geryon, spell_apple, spell_leash, perseus]
+       nemean_lion, spell_lair, hind, boar, spell_alpheus, birds, bull, mares, hippolyta, geryon, spell_apple, spell_leash, perseus, spell_filth]
 
 if __name__ == "__main__":
     # Perseus's old picture was his winged horse, who now has a card of his own.

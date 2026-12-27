@@ -17,6 +17,7 @@ struct OLYMPUSApp: App {
                 #endif
             }
             .environment (\.cardFrame, player.look (.frame).id)
+            .environment (\.hasGoldLabours, player.profile.stars == Labour.maxStars)
             .task {
                 try? await Task.sleep (for: .seconds (1.4))
                 withAnimation (.easeInOut (duration: 0.4)) { isLoading = false }

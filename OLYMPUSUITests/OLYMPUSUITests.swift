@@ -10,8 +10,8 @@ final class OLYMPUSUITests: XCTestCase {
     }
 
     /// Starts with a set amount of XP that isn't saved, so every run is the same.
-    private func launch (xp: Int = 0, demo: String? = nil, boost: Bool = false) {
-        app.launchArguments = ["-testXP", "\(xp)", "-testBoost", boost ? "YES" : "NO", "-hasSeenGuide", xp > 0 ? "YES" : "NO"] + (demo.map { ["-demo", $0] } ?? [])
+    private func launch (xp: Int = 0, demo: String? = nil, boost: Bool = false, labours: Int = 0) {
+        app.launchArguments = ["-testXP", "\(xp)", "-testLabours", "\(labours)", "-testBoost", boost ? "YES" : "NO", "-hasSeenGuide", xp > 0 ? "YES" : "NO"] + (demo.map { ["-demo", $0] } ?? [])
         app.launch ()
         if demo == nil { XCTAssertTrue (app.buttons ["Play"].waitForExistence (timeout: 15)) }
     }
@@ -147,5 +147,33 @@ final class OLYMPUSUITests: XCTestCase {
             XCTAssertTrue (app.staticTexts ["VICTORY"].waitForExistence (timeout: 10)); sleep (1); shot ("reward \(name)")
             XCTAssertTrue (app.staticTexts [xp == 515 ? "+180 XP  (doubled)" : "+90 XP"].exists)
         }
+    }
+
+    func testLabours () {
+        launch (xp: 1500)
+        shot ("labour menu")
+        app.buttons ["The Twelve Labours"].tap ()
+        item ("Labour 1, The Nemean Lion").tap ()
+        XCTAssertTrue (app.buttons ["Fight"].waitForExistence (timeout: 5)); sleep (1); shot ("labour 1")
+        app.buttons ["Fight"].tap ()
+        XCTAssertTrue (item ("Nemean Lion, attack 4").exists); sleep (3); shot ("labour 2")
+        app.buttons ["End Turn"].tap (); sleep (6)
+        app.buttons ["Quit match"].tap (); app.buttons ["Quit"].tap ()
+        XCTAssertTrue (item ("Labour 1, The Nemean Lion").exists); sleep (1); shot ("labour 3")
+
+        launch (xp: 1500, labours: 10)
+        app.buttons ["The Twelve Labours"].tap (); sleep (1); shot ("labour 4")
+        item ("Labour 11, The Golden Apples").tap (); app.buttons ["Fight"].tap (); sleep (4); shot ("labour 5")
+        item ("YOUR TURN").tap (); sleep (1); shot ("labour 6")
+    }
+
+    func testLabourWin () {
+        launch (xp: 400, demo: "labour", labours: 3)
+        item ("Zeus, attack").tap (); item ("Wild Boar. Health").tap ()
+        XCTAssertTrue (app.staticTexts ["VICTORY"].waitForExistence (timeout: 10)); sleep (1); shot ("labour won 1")
+        XCTAssertTrue (app.staticTexts ["+200 XP"].exists)
+        XCTAssertTrue (item ("Erymanthian Boar. ").exists)
+        app.buttons ["Play Again"].tap ()
+        XCTAssertTrue (item ("Wild Boar. Health 25").exists)
     }
 }

@@ -13,6 +13,7 @@ final class GameSession: ObservableObject {
         case ai (Difficulty)
         case online (MultiplayerManager)
         case guided
+        case labour (Labour)
     }
 
     /// A card waiting for a target.
@@ -51,7 +52,18 @@ final class GameSession: ObservableObject {
     private var hasRecordedResult = false
     /// What the finished match gave. `nil` for the guided one.
     @Published private(set) var gain: Gain?
+    /// The stars earned in the finished Labour, one bit for each.
+    private(set) var stars = 0
 
+    var labour: Labour? { if case .labour (let labour) = mode { return labour }; return nil }
+    /// How the computer plays, or `nil` if it isn't the opponent.
+    private var computer: Difficulty? {
+        switch mode {
+        case .ai (let difficulty): return difficulty
+        case .labour (let labour): return labour.difficulty
+        default:                   return nil
+        }
+    }
     var isOnline: Bool { if case .online = mode { return true }; return false }
     var me: PlayerState { match [mySide] }
     var them: PlayerState { match [mySide.other] }
@@ -64,9 +76,9 @@ final class GameSession: ObservableObject {
     init (mode: Mode, position: Match? = nil) {
         self.mode = mode
         switch mode {
-        case .ai (let difficulty):
+        case .ai, .labour:
             mySide = .one
-            match = GameSession.newMatch (difficulty)
+            match = GameSession.newMatch (mode)
         case .online (let manager):
             mySide = manager.mySide
             match = manager.latest ?? Match ()
@@ -82,8 +94,10 @@ final class GameSession: ObservableObject {
     nonisolated deinit {}
 
     /// Easier opponents let you go first. Against the God it's a coin toss.
-    private static func newMatch (_ difficulty: Difficulty) -> Match {
+    private static func newMatch (_ mode: Mode) -> Match {
         let player = Player.shared
+        if case .labour (let labour) = mode { return Match (labour: labour, deck: Deck.deal (player.deck.cards)) }
+        guard case .ai (let difficulty) = mode else { return Match () }
         return Match (first: difficulty == .god && Bool.random () ? .two : .one,
                       decks: (Deck.deal (player.deck.cards), Deck.deal (Deck.opponent (difficulty, playerLevel: player.profile.level))))
     }
@@ -113,14 +127,14 @@ final class GameSession: ObservableObject {
     }
 
     func restart () {
-        guard case .ai (let difficulty) = mode else { return }
+        guard computer != nil else { return }
         stop ()
         clearSelection ()
         showcase = nil; lungingID = nil; hits = [:]; shieldHits = []; heroHits = [:]
         log = []
         hasRecordedResult = false
         gain = nil
-        match = GameSession.newMatch (difficulty)
+        match = GameSession.newMatch (mode)
         start ()
     }
 
@@ -329,7 +343,7 @@ final class GameSession: ObservableObject {
             while let self, !Task.isCancelled {
                 if !self.incoming.isEmpty {
                     await self.show (self.incoming.removeFirst ())
-                } else if case .ai (let difficulty) = self.mode, self.match.active != self.mySide, self.match.winner == nil {
+                } else if let difficulty = self.computer, self.match.active != self.mySide, self.match.winner == nil {
                     guard await self.pause (0.55) else { return }
                     let position = self.match
                     let action = await Task.detached { AIPlayer.nextAction (in: position, difficulty: difficulty) }.value
@@ -414,9 +428,11 @@ final class GameSession: ObservableObject {
         hasRecordedResult = true
         clearSelection ()
         if let opponent {
-            // A match that ends with both heroes alive was forfeited.
-            let xp = XP.reward (won: won, against: opponent, turns: me.turnsTaken, forfeited: me.health > 0 && them.health > 0)
-            gain = Player.shared.finish (won: won, xp: xp)
+            // An online match that ends with both heroes alive was forfeited.
+            var xp = XP.reward (won: won, against: opponent, turns: me.turnsTaken, forfeited: isOnline && me.health > 0 && them.health > 0)
+            if let labour, won, Player.shared.profile.stars (of: labour) == 0 { xp = labour.xp }
+            stars = labour?.stars (in: match) ?? 0
+            gain = Player.shared.finish (won: won, xp: xp, labour: labour, stars: stars)
         }
         Feedback.shared.play (won ? .win : .lose)
     }
@@ -427,7 +443,7 @@ final class GameSession: ObservableObject {
         case .guided:       return nil
         case .online:       return .online
         case .ai (.mortal): return .mortal
-        case .ai (.hero):   return .hero
+        case .ai (.hero), .labour: return .hero
         case .ai (.god):    return .god
         }
     }

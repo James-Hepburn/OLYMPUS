@@ -3,5 +3,5 @@
 set -e
 cd "$(dirname "$0")/.."
 out="$(mktemp -d)/olympus-tests"
-swiftc -O -o "$out" OLYMPUS/CardType.swift OLYMPUS/GameEngine.swift OLYMPUS/AIPlayer.swift OLYMPUS/Guide.swift OLYMPUS/Progress.swift OLYMPUS/Player.swift OLYMPUS/MultiplayerManager.swift Tests/main.swift
+swiftc -O -o "$out" OLYMPUS/CardType.swift OLYMPUS/GameEngine.swift OLYMPUS/AIPlayer.swift OLYMPUS/Guide.swift OLYMPUS/Progress.swift OLYMPUS/Labour.swift OLYMPUS/Player.swift OLYMPUS/MultiplayerManager.swift Tests/main.swift
 "$out"

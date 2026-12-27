@@ -171,7 +171,7 @@ CARDS = {
     "shade": graveyard, "charon": underworld, "spell_styx": witchcraft, "fury": storm, "persephone": ruins, "thanatos": graveyard,
     "siren": nightsea, "triton": sea, "spell_whirlpool": storm, "scylla": nightsea, "charybdis": storm, "cetus": sea,
     "nemean_lion": cave, "spell_lair": swamp, "hind": sunrise, "boar": snow, "spell_alpheus": sky, "birds": swamp,
-    "bull": aegean, "mares": battlefield, "hippolyta": temple, "geryon": sparta, "spell_apple": holy, "spell_leash": underworld,
+    "bull": aegean, "mares": battlefield, "hippolyta": temple, "geryon": sparta, "spell_apple": holy, "spell_leash": underworld, "spell_filth": farm,
 }
 
 # These stand on the ground and get a shadow.
@@ -332,6 +332,41 @@ def summit():
         cloud(im, r.randrange(-20, 160), y, w, "%02x%02x%02x" % c)
     save_set("board_summit", im.resize((640, 1384), 0))
 
+def garden():
+    """Golden Garden: the Hesperides' orchard at dusk."""
+    r = random.Random(12); im = Image.new("RGB", (160, 346)); gradient(im, ["0c1a34","1c3a54","3a6a64","a89a5a"], 0, 126); stars(im, 50, r, 60)
+    ridge(im, 124, 16, "143428", r, 9, "2a5a40"); gradient(im, ["1e4630","16342a","0e2020"], 124, 346); d = ImageDraw.Draw(im)
+    for _ in range(420):
+        x, y = r.randrange(160), r.randrange(126, 346); d.line([x, y, x, y - 2], fill=rgb(r.choice(["28583a","1a3c2c","32683e"])))
+    for cx, base, s in ((14, 176, 1.25), (146, 176, 1.25), (46, 136, .6), (116, 136, .6)):
+        w = 26 * s; d.rectangle([cx - 3*s, base - 60*s, cx + 3*s, base], fill=rgb("3c2618")); top = base - 78 * s
+        for dx, dy, q in ((-.5,.3,.8),(.5,.3,.8),(0,-.2,1),(0,.4,.9)): d.ellipse([cx+dx*w-q*w*.7, top+dy*w-q*w*.6, cx+dx*w+q*w*.7, top+dy*w+q*w*.6], fill=rgb("1e4a30"))
+        for _ in range(int(40 * s)):
+            x, y = cx + r.uniform(-w, w), top + r.uniform(-w*.6, w*.9)
+            if 0 <= x < 160 and im.getpixel((int(x), int(y))) == rgb("1e4a30"): d.rectangle([x, y, x + 1, y + 1], fill=rgb(r.choice(["2e6a40","ffd24a","2e6a40"])))
+    save_set("board_garden", im.resize((640, 1384), 0))
+
+def labours_map():
+    """The road through the Labours: hills, swamp, snow, plains, sea, war, the garden at night, the underworld."""
+    r = random.Random(21); W, H = 160, 640; im = Image.new("RGB", (W, H))
+    lands = [("3c6a3a","2e5434","tree"),("1f4a3c","173a30","reed"),("4c7a40","3a6236","tree"),("8ea6c4","6c86aa","snow"),("8a7434","6e5a2c","wheat"),("24503e","1a3c32","reed"),
+             ("2a6a9c","1f5484","wave"),("7a4428","5a2e20","rock"),("6a5a30","4e4426","rock"),("7a3a2c","5a2630","rock"),("1c3a4c","142a40","tree"),("3a1024","1a0a18","fire")]
+    step = H / 12; gradient(im, [c for a, b, _ in lands for c in (a, b)], 0, H); d = ImageDraw.Draw(im)
+    for i, (a, b, kind) in enumerate(lands):
+        y0, y1 = int(i * step), int((i + 1) * step)
+        if i: ridge(im, y0 + 5, 9, mix_hex(a, "000000", .18), r, 9, mix_hex(a, "ffffff", .18)); gradient(im, [a, b], y0 + 5, y1)
+        for _ in range(34):
+            x, y = r.randrange(2, W - 6), r.randrange(y0 + 10, y1); lo, hi = mix_hex(b, "000000", .25), mix_hex(a, "ffffff", .25)
+            if kind == "tree": d.polygon([(x, y), (x + 6, y), (x + 3, y - 8)], fill=rgb(lo)); d.line([x + 3, y - 8, x + 1, y - 2], fill=rgb(hi))
+            elif kind == "snow": d.polygon([(x, y), (x + 6, y), (x + 3, y - 8)], fill=rgb("3c5878")); d.line([x + 3, y - 8, x + 1, y - 3], fill=rgb("ffffff"))
+            elif kind in ("reed", "wheat"): [d.line([x + k * 2, y, x + k * 2, y - 3 - k % 2], fill=rgb(hi)) for k in range(3)]
+            elif kind == "wave": d.line([x, y, x + 3, y - 1, x + 6, y], fill=rgb(hi))
+            elif kind == "rock": d.polygon([(x, y), (x + 2, y - 4), (x + 5, y - 3), (x + 7, y)], fill=rgb(lo)); d.line([x + 2, y - 4, x + 5, y - 3], fill=rgb(hi))
+            else: d.polygon([(x, y), (x + 4, y), (x + 2, y - 7)], fill=rgb(r.choice(["b02a2a","d0452a","f59a3a"])))
+    save_set("labours_map", im.resize((640, 2560), 0))
+
+def mix_hex(a, b, t): return "%02x%02x%02x" % mix(rgb(a), rgb(b), t)
+
 def back(name, base, dark, trim, emblem):
     """A card back, 34x51 pixels."""
     im = Image.new("RGB", (34, 51), rgb(base)); d = ImageDraw.Draw(im)
@@ -343,6 +378,11 @@ def back(name, base, dark, trim, emblem):
     d.ellipse([7, 15, 26, 35], fill=rgb(dark), outline=rgb(trim)); emblem(d, rgb(trim)); save_set(name, im.resize((340, 510), 0))
 
 def bolt_emblem(d, c): d.polygon([(18, 18), (12, 26), (16, 26), (14, 32), (21, 23), (17, 23), (20, 18)], fill=c)
+def lion_emblem(d, c):
+    d.ellipse([10, 18, 23, 32], fill=rgb("a8551c")); d.ellipse([12, 20, 21, 30], fill=c)
+    d.point([(14, 24), (19, 24)], fill=rgb("2c0e0e")); d.rectangle([16, 27, 17, 27], fill=rgb("2c0e0e")); d.line([15, 29, 18, 29], fill=rgb("a8551c"))
+    d.point([(11, 18), (22, 18), (12, 18), (21, 18)], fill=c)
+
 def laurel_emblem(d, c):
     """Two leafy branches, open at the top."""
     for s in (-1, 1):
@@ -392,5 +432,5 @@ def icon():
 
 if __name__ == "__main__":
     for name, scene in CARDS.items(): card(name, scene)
-    menu(); board(); marble(); summit(); icon()
-    back("back_classic", "4a1a5c", "2c0e3c", "d8a040", bolt_emblem); back("back_laurel", "1c5a44", "0e3428", "ffd24a", laurel_emblem)
+    menu(); board(); marble(); summit(); garden(); labours_map(); icon()
+    back("back_classic", "4a1a5c", "2c0e3c", "d8a040", bolt_emblem); back("back_laurel", "1c5a44", "0e3428", "ffd24a", laurel_emblem); back("back_nemea", "8a3a1c", "4c1c10", "f0c060", lion_emblem)

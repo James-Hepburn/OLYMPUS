@@ -60,7 +60,7 @@ struct GameBoardView: View {
             UIApplication.shared.isIdleTimerDisabled = true
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .sheet (isPresented: $isShowingLog) { LogView (lines: session.log) }
+        .sheet (isPresented: $isShowingLog) { LogView (lines: session.log, labour: session.labour) }
         .confirmationDialog ("Leave this match?", isPresented: $isConfirmingQuit, titleVisibility: .visible) {
             Button (session.isOnline ? "Forfeit" : "Quit", role: .destructive) { leave () }
             Button ("Keep Playing", role: .cancel) {}
@@ -173,6 +173,7 @@ struct HeroBar: View {
     private var opponentName: String {
         if case .ai (let difficulty) = session.mode { return "The \(difficulty.title)" }
         if case .guided = session.mode { return "The Mortal" }
+        if let labour = session.labour { return labour.foe }
         if case .online (let manager) = session.mode, let name = manager.opponentName { return name }
         return "Opponent"
     }
@@ -412,6 +413,9 @@ struct MessageBar: View {
                     .minimumScaleFactor (0.8)
                     .multilineTextAlignment (.leading)
                     .frame (maxWidth: .infinity, alignment: .leading)
+                if let status = session.match.labourStatus {
+                    Text (status).font (.footnote.bold ().monospacedDigit ()).foregroundStyle (Color.gold).fixedSize ()
+                }
                 if case .online (let manager) = session.mode { TurnClock (manager: manager) }
                 Image (systemName: "list.bullet").font (.caption).foregroundStyle (.white.opacity (0.5))
             }
@@ -536,11 +540,20 @@ struct CardInspector: View {
 
 struct LogView: View {
     let lines: [String]
+    var labour: Labour?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List (Array (lines.enumerated ().reversed ()), id: \.offset) { Text ($0.element).font (.subheadline) }
+            List {
+                if let labour {
+                    Section (labour.name) {
+                        Text (labour.twist).font (.subheadline)
+                        Label (labour.goal, systemImage: "star").font (.subheadline).foregroundStyle (Color.gold)
+                    }
+                }
+                Section { ForEach (Array (lines.enumerated ().reversed ()), id: \.offset) { Text ($0.element).font (.subheadline) } }
+            }
                 .navigationTitle ("Match Log")
                 .navigationBarTitleDisplayMode (.inline)
                 .toolbar { Button ("Done") { dismiss () } }
@@ -584,8 +597,15 @@ struct GameOverView: View {
                 .shadow (color: won ? .orange : .red, radius: 18)
                 .lineLimit (1).minimumScaleFactor (0.6)
             Text (reason).foregroundStyle (.white.opacity (0.8)).multilineTextAlignment (.center)
+            if let labour = session.labour {
+                StarRow (stars: session.stars, size: 34)
+                if won && session.stars != 7 {
+                    Text (session.stars & 4 == 0 ? "Another star: \(labour.goal.prefix (1).lowercased () + labour.goal.dropFirst ())." : "Another star: win with \(Labour.healthGoal) or more health.")
+                        .font (.footnote).foregroundStyle (.white.opacity (0.7)).multilineTextAlignment (.center)
+                }
+            }
             if let gain = session.gain { GainView (gain: gain, profile: player.profile) }
-            if !isGuided {
+            if !isGuided && session.labour == nil {
                 HStack (spacing: 26) {
                     stat ("Wins", player.profile [.wins])
                     stat ("Streak", player.streak)
@@ -595,15 +615,20 @@ struct GameOverView: View {
             if isGuided {
                 Button ("Fight for Real") { session.playForReal () }.buttonStyle (OlympusButtonStyle (prominent: true))
             } else if !session.isOnline {
-                Button ("Play Again") { session.restart () }.buttonStyle (OlympusButtonStyle (prominent: true))
+                Button (session.labour != nil && !won ? "Try Again" : "Play Again") { session.restart () }.buttonStyle (OlympusButtonStyle (prominent: true))
             }
-            Button ("Main Menu", action: onLeave).buttonStyle (OlympusButtonStyle ())
+            Button (session.labour == nil ? "Main Menu" : "Back to the Map", action: onLeave).buttonStyle (OlympusButtonStyle ())
         }
         .olympusPanel ()
     }
 
     private var reason: String {
         if isGuided { return "You know the basics. In a real match, both heroes start with 30 health." }
+        if let labour = session.labour {
+            if labour.id == 3, !won, session.me.health > 0 { return "The hind escaped. Be quicker next time." }
+            if labour.id == 11, won, session.them.health > 0 { return "You held up the sky." }
+            return won ? "Labour \(labour.id) is done." : "Heracles would try again."
+        }
         // A match that ends with both heroes alive was forfeited.
         if session.me.health > 0 && session.them.health > 0 { return won ? "Your opponent left the field." : "You forfeited the match." }
         return won ? "The gods smile upon you." : "You have fallen in battle."

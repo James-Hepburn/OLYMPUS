@@ -72,6 +72,8 @@ nonisolated struct GameEvent: Codable, Equatable {
         case heroDamaged, heroHealed, drew, burned, buffed, transformed, burdened
         case revived, blocked, won
         case returned, stolen, banished, dipped, saved, grew
+        /// A Labour's twist at work. `card` holds the whole sentence.
+        case labour
     }
     var kind: Kind
     /// Who did it. For damage, healing and deaths: whose hero or creature it was.
@@ -114,6 +116,7 @@ nonisolated struct GameEvent: Codable, Equatable {
         case .dipped:       return "\(whose) \(name) is dipped in the Styx."
         case .saved:        return "The Styx saves \(mine ? "your" : "the enemy") \(name)!"
         case .grew:         return nil
+        case .labour:       return name
         case .won:          return mine ? "Victory!" : "Defeat."
         }
     }
@@ -144,6 +147,15 @@ nonisolated struct Match: Codable, Equatable {
     var sequence = 0
     /// What the most recent action caused.
     var events: [GameEvent] = []
+
+    // The Twelve Labours. The player is always `.one`.
+    static let hindTurns = 10, skyTurns = 8
+    /// The Labour being fought, if any.
+    var labour: Int?
+    /// Geryon's lost bodies, or the creatures Cerberus has sent back.
+    var labourCount = 0
+    /// What the player has done so far, for the stars.
+    var tally: [String: Int] = [:]
 
     /// Deals a new match: four cards each, and `first` starts.
     /// Decks are shuffled unless they are given, top card first.
@@ -249,7 +261,7 @@ nonisolated struct Match: Codable, Equatable {
               attacker.canAttack else { return [] }
         let enemies = self [side.other].board
         if enemies.isEmpty { return [.hero] }
-        let taunts = attacker.name == "Griffin" ? [] : enemies.filter { ["Minotaur", "Hector"].contains ($0.name) }
+        let taunts = attacker.name == "Griffin" ? [] : enemies.filter { ["Minotaur", "Hector"].contains ($0.name) || (labour == 1 && $0.name == "Nemean Lion") }
         return (taunts.isEmpty ? enemies : taunts).map { .creature ($0.id) }
     }
 
@@ -286,6 +298,7 @@ nonisolated struct Match: Codable, Equatable {
         guard winner == nil else { return false }
         let before = events
         events = []
+        let arrived = labour == 4 || labour == 9 ? Set ((one.board + two.board).map (\.id)) : []
         let done: Bool
         switch action {
         case .play (let cardID, let target, let choice): done = play (cardID, target: target, choice: choice)
@@ -293,9 +306,42 @@ nonisolated struct Match: Codable, Equatable {
         case .endTurn:                                   endTurn (); done = true
         }
         guard done else { events = before; return false }
+        if labour != nil { finishLabourAction (action, arrived: arrived) }
         checkWinner ()
         sequence += 1
         return true
+    }
+
+    /// Slows or speeds up new creatures, and counts what matters for the stars.
+    private mutating func finishLabourAction (_ action: GameAction, arrived: Set<String>) {
+        if labour == 4 {
+            for side in [Side.one, .two] {
+                for i in self [side].board.indices where !arrived.contains (self [side].board [i].id) {
+                    // Creatures that would normally charge just rest the usual turn.
+                    let charges = self [side].board [i].canAttack && action != .endTurn
+                    self [side].board [i].canAttack = false
+                    if charges { continue }
+                    if side == active && action != .endTurn { self [side].board [i].isSnowed = true } else { self [side].board [i].isBurdened = true }
+                }
+            }
+        }
+        if labour == 9 && active == .two {
+            for i in two.board.indices where !arrived.contains (two.board [i].id) { two.board [i].canAttack = true }
+        }
+        func count (_ key: String) { tally [key, default: 0] += 1 }
+        let turn = one.turnsTaken
+        for event in events {
+            switch (event.kind, event.side) {
+            case (.played, .one):
+                if event.card == "Filth" { if turn <= 5 { count ("filth 5") } }
+                else if let card = Card.named (event.card ?? "") { count (card.type.rawValue) }
+            case (.died, .one): count ("lost")
+            case (.died, .two):
+                count ("killed"); count ("killed \(event.card ?? "")")
+                if event.card == "Stymphalian Birds" && turn <= 4 { count ("birds 4") }
+            default: break
+            }
+        }
     }
 
     /// Ends the match because `side` quit or disconnected.
@@ -328,7 +374,8 @@ nonisolated struct Match: Codable, Equatable {
         for i in self [active].board.indices {
             self [active].board [i].canAttack = false
             // The turn it was meant to sit out is now over.
-            self [active].board [i].isBurdened = false
+            self [active].board [i].isBurdened = self [active].board [i].isSnowed
+            self [active].board [i].isSnowed = false
         }
         active = active.other
         beginTurn ()
@@ -337,14 +384,17 @@ nonisolated struct Match: Codable, Equatable {
     private mutating func beginTurn () {
         self [active].turnsTaken += 1
         let turn = self [active].turnsTaken
-        let bonus = active == second && turn <= Match.bonusManaTurns ? 1 : 0
-        self [active].maxMana = min (turn + bonus, Match.maxMana)
+        let bonus = active == second && turn <= Match.bonusManaTurns && [nil, 5, 8, 11].contains (labour) ? 1 : 0
+        self [active].maxMana = min (turn + bonus, Match.maxMana) - (labour == 11 && active == .one ? 1 : 0)
         self [active].mana = self [active].maxMana
         for i in self [active].board.indices {
+            // The Nemean Lion of the first Labour only guards.
+            if labour == 1 && self [active].board [i].isToken && self [active].board [i].name == "Nemean Lion" { continue }
             self [active].board [i].canAttack = !self [active].board [i].isBurdened
         }
         events.append (GameEvent (kind: .turnStarted, side: active, amount: self [active].mana))
         draw (1, for: active)
+        if labour == 2 && active == .two { summon (1, Card.hydraHead, side: .two) }
         for i in self [active].board.indices where self [active].board [i].name == "Cretan Bull" {
             self [active].board [i].attackBonus += 1
             logGrowth (active, i)
@@ -540,7 +590,7 @@ nonisolated struct Match: Codable, Equatable {
             break
         }
 
-        if !card.isCreature { self [me].discard.append (card.fresh ()) }
+        if !card.isCreature && !card.isToken { self [me].discard.append (card.fresh ()) }
         return true
     }
 
@@ -667,15 +717,24 @@ nonisolated struct Match: Codable, Equatable {
         let dead = [active, active.other].map { side in
             (side: side, cards: self [side].board.filter { $0.currentHealth <= 0 })
         }
+        var returning: [Card] = []
         for (side, cards) in dead where !cards.isEmpty {
             self [side].board.removeAll { $0.currentHealth <= 0 }
             for card in cards {
                 events.append (GameEvent (kind: .died, side: side, card: card.name, cardID: card.id))
-                if !card.isToken { self [card.owner ?? side].discard.append (card.fresh ()) }
+                if labour == 12 && side == .two && labourCount < 3 && card.owner == nil {
+                    labourCount += 1
+                    returning.append (card.fresh ())
+                } else if !card.isToken { self [card.owner ?? side].discard.append (card.fresh ()) }
             }
+        }
+        for card in returning {
+            two.board.append (card)
+            events.append (GameEvent (kind: .revived, side: .two, card: card.name, cardID: card.id))
         }
         for (side, cards) in dead where !cards.isEmpty {
             // Hades has to survive the exchange to collect.
+            if labour == 8 && side == .one { heal (cards.count * 2, side: .two, source: "Diomedes") }
             if self [side.other].has ("Hades") { heal (cards.count * 2, side: side.other, source: "Hades") }
             for i in self [side].board.indices {
                 switch self [side].board [i].name {
@@ -696,8 +755,20 @@ nonisolated struct Match: Codable, Equatable {
     }
 
     private mutating func checkWinner () {
+        if labour == 10 && two.health <= 0 && one.health > 0 && labourCount < 2 {
+            labourCount += 1
+            two.health = 12
+            events.append (GameEvent (kind: .labour, side: .two, card: "Geryon falls, and his \(labourCount == 1 ? "second" : "last") body stands up!"))
+        }
         if self [active.other].health <= 0 { winner = active }
         else if self [active].health <= 0 { winner = active.other }
+        else if labour == 3 && active == .two && one.turnsTaken >= Match.hindTurns {
+            winner = .two
+            events.append (GameEvent (kind: .labour, side: .two, card: "The hind escapes into the hills."))
+        } else if labour == 11 && one.turnsTaken > Match.skyTurns {
+            winner = .one
+            events.append (GameEvent (kind: .labour, side: .two, card: "Atlas takes back the sky. You kept it up!"))
+        }
         if let winner { events.append (GameEvent (kind: .won, side: winner)) }
     }
 }

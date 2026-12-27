@@ -15,6 +15,7 @@ struct CardView: View {
     var cost: Int?
 
     @Environment(\.cardFrame) private var frame
+    @Environment(\.hasGoldLabours) private var hasGoldLabours
 
     private var height: CGFloat { width * 1.5 }
     private var typeColor: Color { Color (hex: card.type.borderColors [0]) }
@@ -66,7 +67,7 @@ struct CardView: View {
                 .strokeBorder (LinearGradient (colors: card.type.borderColors.map { Color (hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing),
                                lineWidth: width * 0.022)
         }
-        .overlay { if frame == "frame_heroic" { HeroicFrame (width: width) } }
+        .overlay { if frame == "frame_heroic" || (hasGoldLabours && !card.isToken && Labour.all.contains { $0.card.name == card.name }) { HeroicFrame (width: width) } }
         .overlay { if isSelected { RoundedRectangle (cornerRadius: width * 0.08).strokeBorder (.white, lineWidth: 3) } }
         .overlay { if isDimmed { RoundedRectangle (cornerRadius: width * 0.08).fill (.black.opacity (0.35)) } }
         .shadow (color: isSelected ? .white.opacity (0.8) : (isGlowing ? .green : .black.opacity (0.5)), radius: isSelected || isGlowing ? 6 : 4)

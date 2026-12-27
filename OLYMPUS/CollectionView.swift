@@ -300,7 +300,7 @@ struct LockBadge: View {
 extension Card {
     /// Where a card that isn't in the starter deck comes from.
     var source: String {
-        (2...XP.maxLevel).first { Reward.at ($0) == .card (name) }.map { "Level \($0)" } ?? "Labours"
+        (2...XP.maxLevel).first { Reward.at ($0) == .card (name) }.map { "Level \($0)" } ?? "Labour \((Labour.all.first { $0.card.name == name }?.id ?? 1))"
     }
 }
 
@@ -314,7 +314,7 @@ struct CardDetailView: View {
         VStack (spacing: 20) {
             CardView (card: card, width: 230).padding (.top, 36)
             if !card.isToken && !player.profile.ownedCards.contains (card.name) {
-                Label (card.source == "Labours" ? "Won in the Twelve Labours" : "Yours at level \(card.source.dropFirst (6))", systemImage: "lock.fill")
+                Label (card.source.hasPrefix ("Labour") ? "Win \(card.source) to earn it" : "Yours at level \(card.source.dropFirst (6))", systemImage: "lock.fill")
                     .font (.subheadline.weight (.semibold)).foregroundStyle (Color.gold)
             }
             Spacer (minLength: 0)

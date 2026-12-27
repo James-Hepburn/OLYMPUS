@@ -308,7 +308,7 @@ func testProgress () {
         var p = Profile (); expect (p.level == 1 && p.title == "Mortal" && p.ownedCards.count == 28 && p.boosters == 0, "a new player")
         p.add (XP.total (for: 40), to: .xp, device: "a"); expect (p.level == 40 && p.ownedCards.count == 58 && p.title == "Titan" && p.laurels == 0 && p.boosters == 8, "level 40")
         p.add (1100, to: .xp, device: "a"); expect (p.laurels == 2 && p.step == (100, 500), "laurels")
-        expect (Look.all.allSatisfy (p.owns), "all level looks")
+        expect (Look.all.allSatisfy { p.owns ($0) || $0.stars > 0 }, "all level looks")
     }
     do { // Boosters
         var p = Profile (); p.add (XP.total (for: 10), to: .xp, device: "a")
@@ -338,6 +338,73 @@ func testProgress () {
             var s = Deck (id: 1, name: "", cards: []); s.fill (from: starter); expect (s.problem (owned: starter) == nil, "auto-fill works for a new player")
             for level in [1, 12, 40] { for x in Difficulty.allCases { expect (Deck (id: 0, name: "", cards: Deck.opponent (x, playerLevel: level)).problem (owned: all) == nil, "opponents have legal decks") } }
         }
+    }
+}
+
+// MARK: Labours
+
+/// Plays every Labour to the end, then checks each twist on its own.
+func testLabours () {
+    func start (_ n: Int, mana: Int = 10) -> Match { var m = Match (labour: Labour.all [n - 1], deck: Card.newDeck ()); m.one.maxMana = mana; m.one.mana = mana; return m }
+    func card (_ name: String, ready: Bool = false) -> Card { var c = Card.newDeck ([Card.named (name)!]) [0]; c.canAttack = ready; return c }
+    func play (_ m: inout Match, _ name: String, on target: Target? = nil) -> Bool { let c = card (name); m.one.hand = [c]; return m.apply (.play (cardID: c.id, target: target)) }
+    expect (Labour.all.map (\.id) == Array (1...12) && Labour.all.map (\.card) == Card.labourCards, "twelve, in order")
+    for labour in Labour.all {
+        for _ in 0..<12 {
+            var m = Match (labour: labour, deck: Card.newDeck ()), steps = 0
+            expect (m.two.health == labour.health && m.active == .one && m.two.hand.count == labour.hand, "set up")
+            expect (labour.cards.allSatisfy { n in Card.named (n) != nil }, "\(labour.name)'s cards exist")
+            while m.winner == nil && steps < 900 { expect (m.apply (Int.random (in: 0..<12) > 0 ? AIPlayer.nextAction (in: m, difficulty: .mortal) : .endTurn), "legal"); steps += 1
+                expect (m.one.board.count <= 7 && m.two.board.count <= 7 && m.one.hand.count <= 10 && m.one.mana >= 0, "limits hold") }
+            expect (m.winner != nil, "\(labour.name) ends")
+            expect ((labour.stars (in: m) & 1 == 1) == (m.winner == .one), "a star for winning")
+        }
+    }
+    do { // 1: the lion only guards
+        var m = start (1); let lion = m.two.board [0]; m.one.board = [card ("Zeus", ready: true)]; m.two.board.append (card ("Harpy"))
+        expect (m.attackTargets (for: m.one.board [0].id, side: .one) == [.creature (lion.id)], "guards")
+        expect (!play (&m, "Curse of Circe", on: .creature (lion.id)), "no spells")
+        for _ in 1...3 { m.apply (.endTurn); expect (m.active == .one || !m.two.board.contains { $0.isToken && $0.canAttack }, "never attacks") }
+    }
+    do { var m = start (2); m.apply (.endTurn); expect (m.two.has ("Hydra Head"), "2: a head"); m.apply (.endTurn); m.apply (.endTurn); expect (m.two.board.filter { $0.name == "Hydra Head" }.count == 2, "one each turn") }
+    do { var m = start (3); while m.winner == nil { m.apply (.endTurn); m.one.board = []; m.two.board = [] }; expect (m.winner == .two && m.one.turnsTaken == 10 && m.one.health > 0, "3: escapes after turn 10") }
+    do { // 4: snow
+        var m = start (4); m.two.hand = []; expect (play (&m, "Cyclops"), "played"); m.apply (.endTurn); m.apply (.endTurn); expect (!m.one.board [0].canAttack, "4: still resting")
+        m.apply (.endTurn); m.apply (.endTurn); expect (m.one.board [0].canAttack, "then ready")
+        m = start (4); expect (play (&m, "Perseus") && !m.one.board [0].canAttack, "no charging"); m.apply (.endTurn); m.apply (.endTurn); expect (m.one.board [0].canAttack, "but ready next turn")
+    }
+    do { // 5: filth
+        var m = start (5); let filth = m.one.hand.filter { $0.name == "Filth" }; expect (filth.count == 3, "5: three")
+        for f in filth { expect (m.apply (.play (cardID: f.id)), "cleared") }
+        expect (m.one.mana == 7 && m.one.discard.isEmpty && !m.one.hand.contains { $0.name == "Filth" }, "for good"); m.winner = .one; expect (Labour.all [4].stars (in: m) == 7, "all stars")
+    }
+    do { var m = start (6); expect (m.two.board.count == 3, "6: birds"); m.apply (.endTurn); expect (!m.two.board.contains (where: \.canAttack), "asleep at first"); m.apply (.endTurn)
+        m.one.mana = 5; expect (play (&m, "Poseidon's Tide"), "tide"); m.winner = .one; expect (Labour.all [5].stars (in: m) & 4 == 4, "the birds' star") }
+    do { var m = start (7); m.apply (.endTurn); expect (m.two.board [0].attackBonus == 1, "7: grows") }
+    do { // 8: losses heal the enemy
+        var m = start (8); m.one.board = [card ("Harpy", ready: true)]; m.two.board = [card ("Cetus")]; let h = m.two.health
+        m.apply (.attack (attackerID: m.one.board [0].id, target: .creature (m.two.board [0].id))); expect (m.two.health == h + 2 && m.tally ["lost"] == 1, "8: heals 2")
+    }
+    do { var m = start (9); m.apply (.endTurn); m.two.mana = 10; let c = card ("Cyclops"); m.two.hand = [c]; expect (m.apply (.play (cardID: c.id)) && m.two.board.last!.canAttack, "9: charges")
+        m = start (9); expect (play (&m, "Cyclops") && !m.one.board [0].canAttack, "but ours don't") }
+    do { // 10: three bodies
+        var m = start (10)
+        for body in 1...3 { expect (m.winner == nil && m.two.health == 12, "body \(body)"); m.two.board = []; m.one.board = [card ("Cetus", ready: true), card ("Cetus", ready: true)]
+            for c in m.one.board where m.winner == nil && m.labourCount == body - 1 { m.apply (.attack (attackerID: c.id, target: .hero)) } }
+        expect (m.winner == .one, "10: then he falls")
+    }
+    do { var m = Match (labour: Labour.all [10], deck: Card.newDeck ()); expect (m.one.mana == 0 && m.events.last?.amount == 0, "11: heavy"); m.apply (.endTurn); m.apply (.endTurn); expect (m.one.mana == 1, "every turn")
+        while m.winner == nil { m.apply (.endTurn); m.one.board = []; m.two.board = [] }; expect (m.winner == .one && m.two.turnsTaken == 8, "held for 8 turns") }
+    do { // 12: three returns
+        var m = start (12); m.two.board = [card ("Harpy"), card ("Harpy"), card ("Harpy"), card ("Harpy")]; expect (play (&m, "Poseidon's Tide"), "tide")
+        expect (m.two.board.count == 3 && m.labourCount == 3 && m.two.discard.count == 1, "12: three come back"); m.one.mana = 9; expect (play (&m, "Poseidon's Tide") && m.two.board.isEmpty, "once")
+    }
+    do { // Prizes
+        var p = Profile (); expect (p.isOpen (Labour.all [0]) && !p.isOpen (Labour.all [1]), "in order")
+        expect (p.win (Labour.all [0], stars: 3) == [.card ("Nemean Lion")] && p.win (Labour.all [0], stars: 5).isEmpty && p.stars == 3 && p.isOpen (Labour.all [1]) && p.ownedCards.contains ("Nemean Lion"), "stars add up")
+        for l in Labour.all [1...2] { _ = p.win (l, stars: 7) }
+        expect (p.win (Labour.all [3], stars: 7) == [.card ("Erymanthian Boar"), .look ("back_nemea")], "a look at 12 stars")
+        for l in Labour.all { _ = p.win (l, stars: 7) }; expect (p.stars == 36 && p.ownedCards.count == 40 && p.owns (Look.named ("board_garden")!), "all of them")
     }
 }
 
@@ -577,7 +644,7 @@ func testAI () {
 let started = Date ()
 testRules (); print ("rules done")
 testNewCards (); print ("new cards done")
-testProgress (); testPlayer (); print ("progress done")
+testProgress (); testPlayer (); testLabours (); print ("progress done")
 testGuide (); print ("guide done")
 testInvariants (); print ("invariants done")
 testAI (); print ("ai done")

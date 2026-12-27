@@ -5,7 +5,7 @@ import SwiftUI
 /// The main menu.
 struct ContentView: View {
 
-    private enum Page: Hashable { case howToPlay, collection, level }
+    private enum Page: Hashable { case howToPlay, collection, level, labours }
 
     @State private var path: [Page] = []
     @State private var isChoosingDifficulty = false
@@ -36,6 +36,7 @@ struct ContentView: View {
                     .buttonStyle (.plain)
                     .accessibilityHint ("Shows levels, boosters and looks")
                     Button ("Play") { play () }.buttonStyle (OlympusButtonStyle (prominent: true))
+                    Button ("The Twelve Labours") { path = [.labours] }
                     Button ("Play Online") { isOnline = true }
                     Button ("How to Play") { path = [.howToPlay] }
                     Button ("Cards & Decks") { path = [.collection] }
@@ -43,6 +44,8 @@ struct ContentView: View {
                 .buttonStyle (OlympusButtonStyle ())
                 .padding (.horizontal, 24)
                 .padding (.bottom, 36)
+                // Keeps the title clear of the settings button on small screens.
+                .padding (.top, 48)
             }
             .overlay (alignment: .topTrailing) {
                 Button { isShowingSettings = true } label: { Image (systemName: "gearshape.fill") }
@@ -56,6 +59,7 @@ struct ContentView: View {
                 case .howToPlay: HowToPlayView { isGuided = true }
                 case .collection: CollectionView ()
                 case .level:     LevelView ()
+                case .labours:   LaboursView ()
                 }
             }
         }

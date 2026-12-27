@@ -48,13 +48,17 @@ nonisolated struct Look: Identifiable, Equatable {
     let name: String
     /// How to get it, for the ones a player doesn't have.
     let source: String
+    /// Stars from the Labours needed for it, if that is how it's earned.
+    var stars = 0
 
     static let all: [Look] = [
         Look (id: "back_classic",   kind: .back,  name: "Classic",         source: ""),
         Look (id: "back_laurel",    kind: .back,  name: "Laurel",          source: "Reach level 10"),
+        Look (id: "back_nemea",     kind: .back,  name: "Lion Pelt",       source: "Earn 12 stars", stars: 12),
         Look (id: "board_bg",       kind: .board, name: "Temple at Dusk",  source: ""),
         Look (id: "board_marble",   kind: .board, name: "Marble Hall",     source: "Reach level 20"),
         Look (id: "board_summit",   kind: .board, name: "Summit",          source: "Reach level 40"),
+        Look (id: "board_garden",   kind: .board, name: "Golden Garden",   source: "Earn 24 stars", stars: 24),
         Look (id: "frame_classic",  kind: .frame, name: "Classic",         source: ""),
         Look (id: "frame_heroic",   kind: .frame, name: "Heroic Gold",     source: "Reach level 30"),
     ]
@@ -103,9 +107,11 @@ nonisolated struct Gain: Equatable {
     var from: Int
     var to: Int
     var laurels: Int
+    /// The Labour's card and any looks its stars earned.
+    var prizes: [Reward] = []
 
     private var levels: [Int] { to > from ? Array (from + 1...to) : [] }
-    var rewards: [Reward] { levels.compactMap (Reward.at) }
+    var rewards: [Reward] { prizes + levels.compactMap (Reward.at) }
     var boosters: Int { levels.filter (Reward.givesBooster).count }
 }
 
@@ -181,8 +187,8 @@ nonisolated struct Profile: Codable, Equatable {
 
     private var counts: [String: [String: Int]] = [:]
     private(set) var bestStreak = 0
-    /// Cards given by anything other than levels.
-    private(set) var extraCards: Set<String> = []
+    /// The stars of each Labour won, one bit for each star. The keys are the Labours' numbers.
+    private var labours: [String: Int] = [:]
     private(set) var extraLooks: Set<String> = []
     private(set) var decks: [Deck] = []
 
@@ -193,7 +199,7 @@ nonisolated struct Profile: Codable, Equatable {
         let c = try decoder.container (keyedBy: CodingKeys.self)
         counts = try c.decodeIfPresent ([String: [String: Int]].self, forKey: .counts) ?? [:]
         bestStreak = try c.decodeIfPresent (Int.self, forKey: .bestStreak) ?? 0
-        extraCards = try c.decodeIfPresent (Set<String>.self, forKey: .extraCards) ?? []
+        labours = try c.decodeIfPresent ([String: Int].self, forKey: .labours) ?? [:]
         extraLooks = try c.decodeIfPresent (Set<String>.self, forKey: .extraLooks) ?? []
         decks = try c.decodeIfPresent ([Deck].self, forKey: .decks) ?? []
     }
@@ -212,7 +218,7 @@ nonisolated struct Profile: Codable, Equatable {
         var all = self
         all.counts.merge (other.counts) { $0.merging ($1, uniquingKeysWith: max) }
         all.bestStreak = max (bestStreak, other.bestStreak)
-        all.extraCards.formUnion (other.extraCards)
+        all.labours.merge (other.labours, uniquingKeysWith: |)
         all.extraLooks.formUnion (other.extraLooks)
         for deck in other.decks { all.save (deck) }
         return all
@@ -236,11 +242,27 @@ nonisolated struct Profile: Codable, Equatable {
     var title: String { rewards.reversed ().lazy.compactMap { if case .title (let name) = $0 { return name }; return nil }.first ?? "Mortal" }
 
     var ownedCards: Set<String> {
-        extraCards.union (Card.starterCards.map (\.name)).union (rewards.compactMap { if case .card (let name) = $0 { return name }; return nil })
+        Set (Card.starterCards.map (\.name)).union (Labour.all.filter { stars (of: $0) > 0 }.map (\.card.name)).union (rewards.compactMap { if case .card (let name) = $0 { return name }; return nil })
     }
 
     func owns (_ look: Look) -> Bool {
-        look.source.isEmpty || extraLooks.contains (look.id) || rewards.contains (.look (look.id))
+        look.source.isEmpty || (look.stars > 0 && stars >= look.stars) || extraLooks.contains (look.id) || rewards.contains (.look (look.id))
+    }
+
+    // MARK: Labours
+
+    func stars (of labour: Labour) -> Int { labours ["\(labour.id)"] ?? 0 }
+    var stars: Int { labours.values.reduce (0) { $0 + $1.nonzeroBitCount } }
+    /// How many have been won, in order.
+    var laboursWon: Int { Labour.all.prefix { stars (of: $0) > 0 }.count }
+    func isOpen (_ labour: Labour) -> Bool { labour.id <= laboursWon + 1 }
+
+    /// Adds the stars from a win, and returns what they earned.
+    mutating func win (_ labour: Labour, stars new: Int) -> [Reward] {
+        let before = self
+        labours ["\(labour.id)", default: 0] |= new
+        return (before.stars (of: labour) == 0 ? [.card (labour.card.name)] : [])
+            + Look.all.filter { $0.stars > 0 && !before.owns ($0) && owns ($0) }.map { .look ($0.id) }
     }
 
     // MARK: Boosters
