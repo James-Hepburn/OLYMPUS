@@ -57,7 +57,7 @@ private struct LobbyTitle: View {
 }
 
 private struct Lobby: View {
-    @StateObject private var manager = MultiplayerManager (deck: Player.shared.deck.cards, back: Player.shared.look (.back).id) { GameCenterLink () }
+    @StateObject private var manager = MultiplayerManager (deck: Player.shared.deck.cards, back: Player.shared.look (.back).id, league: Player.shared.profile.league) { GameCenterLink () }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var code = ""
@@ -108,10 +108,13 @@ private struct Lobby: View {
                 Button ("Back") { isEnteringCode = false }
             } else {
                 title ("Play Online")
+                LeagueBadge (profile: Player.shared.profile)
                 Button ("Find an Opponent") { manager.findMatch () }.buttonStyle (OlympusButtonStyle (prominent: true))
                 Button ("Invite a Friend") { manager.hostPrivate () }
                 Button ("Enter a Code") { code = ""; isEnteringCode = true }
                 Button ("Back") { dismiss () }
+                Text ("Matches with a friend's code don't change your league.")
+                    .font (.footnote).foregroundStyle (.white.opacity (0.6)).multilineTextAlignment (.center)
             }
 
         case .searching:

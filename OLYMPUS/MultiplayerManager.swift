@@ -28,7 +28,7 @@ protocol MatchLink: AnyObject {
 /// Everything the two devices say to each other.
 nonisolated enum Message: Codable {
     /// Sent until the match starts. The lower id deals.
-    case hello (id: String, version: Int, deck: [String], back: String)
+    case hello (id: String, version: Int, deck: [String], back: String, league: Int)
     case match (Match)
     case forfeit (Side)
 
@@ -101,6 +101,10 @@ final class MultiplayerManager: ObservableObject {
     private let back: String
     /// The card back the opponent chose.
     private(set) var opponentBack = Look.standard (.back).id
+    private(set) var opponentLeague = League.bronze
+    private let league: League
+    /// Matches by friend code don't count, so friends can't trade wins.
+    var isRanked: Bool { group == Self.group (for: nil) }
     private let makeLink: @MainActor () -> MatchLink
     private let timing: Timing
     private var link: MatchLink?
@@ -115,9 +119,10 @@ final class MultiplayerManager: ObservableObject {
     /// This player left the app during the current interruption.
     private var didLeaveApp = false
 
-    init (deck: [String] = Deck.starter.cards, back: String = Look.standard (.back).id, timing: Timing = Timing (), makeLink: @escaping @MainActor () -> MatchLink) {
+    init (deck: [String] = Deck.starter.cards, back: String = Look.standard (.back).id, league: League = .bronze, timing: Timing = Timing (), makeLink: @escaping @MainActor () -> MatchLink) {
         self.deck = deck
         self.back = back
+        self.league = league
         self.timing = timing
         self.makeLink = makeLink
     }
@@ -244,7 +249,7 @@ final class MultiplayerManager: ObservableObject {
         helloTask = Task { [weak self] in
             for _ in 0..<tries {
                 guard !Task.isCancelled, let self, self.latest == nil else { return }
-                self.post (.hello (id: self.myID, version: Match.version, deck: self.deck, back: self.back))
+                self.post (.hello (id: self.myID, version: Match.version, deck: self.deck, back: self.back, league: self.league.rawValue))
                 try? await Task.sleep (for: .seconds (pause))
             }
             guard !Task.isCancelled, let self, self.latest == nil else { return }
@@ -271,7 +276,8 @@ final class MultiplayerManager: ObservableObject {
 
     private func receive (_ message: Message) {
         switch message {
-        case .hello (let id, let version, let theirDeck, let theirBack):
+        case .hello (let id, let version, let theirDeck, let theirBack, let theirLeague):
+            opponentLeague = League (rawValue: theirLeague) ?? .bronze
             if Look.named (theirBack)?.kind == .back { opponentBack = theirBack }
             guard version == Match.version, id != myID else { return }
             if latest != nil {

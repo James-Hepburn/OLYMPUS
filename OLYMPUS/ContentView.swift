@@ -5,7 +5,7 @@ import SwiftUI
 /// The main menu.
 struct ContentView: View {
 
-    private enum Page: Hashable { case howToPlay, collection, level, labours }
+    private enum Page: Hashable { case howToPlay, collection, level, labours, glory, shop }
 
     @State private var path: [Page] = []
     @State private var isChoosingDifficulty = false
@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var isGuided = false
     @State private var isShowingSettings = false
     @ObservedObject private var player = Player.shared
+    @ObservedObject private var store = Store.shared
     @AppStorage("hasSeenGuide") private var hasSeenGuide = false
 
     var body: some View {
@@ -53,6 +54,15 @@ struct ContentView: View {
                     .padding ()
                     .accessibilityLabel ("Settings")
             }
+            .overlay (alignment: .topLeading) {
+                HStack (spacing: 10) {
+                    Button { path = [.glory] } label: { Image (systemName: "trophy.fill") }.accessibilityLabel ("Glory")
+                    if store.isOpen { Button { path = [.shop] } label: { Image (systemName: "bag.fill") }.accessibilityLabel ("Shop") }
+                }
+                .buttonStyle (OlympusButtonStyle (compact: true))
+                .padding ()
+            }
+            .onAppear { store.retry () }
             .toolbar (.hidden, for: .navigationBar)
             .navigationDestination (for: Page.self) { page in
                 switch page {
@@ -60,6 +70,8 @@ struct ContentView: View {
                 case .collection: CollectionView ()
                 case .level:     LevelView ()
                 case .labours:   LaboursView ()
+                case .glory:     GloryView ()
+                case .shop:      ShopView ()
                 }
             }
         }

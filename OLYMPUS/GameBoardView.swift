@@ -463,27 +463,33 @@ struct HandView: View {
     private var cardWidth: CGFloat { sizeClass == .regular ? 158 : 116 }
 
     var body: some View {
-        ScrollView (.horizontal, showsIndicators: false) {
-            HStack (spacing: 8) {
-                ForEach (session.me.hand) { card in
-                    let playable = session.isPlayable (card)
-                    let selected = session.selectedCardID == card.id
-                    CardView (card: card, width: cardWidth, isSelected: selected, isDimmed: session.canAct && !playable,
-                              isGlowing: playable && !selected, cost: session.match.cost (of: card, for: session.mySide))
-                        .offset (y: selected ? -8 : 0)
-                        .animation (.spring (duration: 0.2), value: selected)
-                        .transition (.move (edge: .bottom).combined (with: .opacity))
-                        .onTapGesture { session.tapHand (card) }
-                        .onLongPressGesture (minimumDuration: 0.35) { inspected = card }
-                        .accessibilityAction { session.tapHand (card) }
-                        .accessibilityAction (named: "Read card") { inspected = card }
+        ScrollViewReader { scroll in
+            ScrollView (.horizontal, showsIndicators: false) {
+                HStack (spacing: 8) {
+                    ForEach (session.me.hand) { card in
+                        let playable = session.isPlayable (card)
+                        let selected = session.selectedCardID == card.id
+                        CardView (card: card, width: cardWidth, isSelected: selected, isDimmed: session.canAct && !playable,
+                                  isGlowing: playable && !selected, cost: session.match.cost (of: card, for: session.mySide))
+                            .offset (y: selected ? -8 : 0)
+                            .animation (.spring (duration: 0.2), value: selected)
+                            .transition (.move (edge: .bottom).combined (with: .opacity))
+                            .onTapGesture { session.tapHand (card) }
+                            .onLongPressGesture (minimumDuration: 0.35) { inspected = card }
+                            .accessibilityAction { session.tapHand (card) }
+                            .accessibilityAction (named: "Read card") { inspected = card }
+                    }
                 }
+                .padding (.horizontal, 14)
+                .padding (.top, 14)
+                .padding (.bottom, 6)
             }
-            .padding (.horizontal, 14)
-            .padding (.top, 14)
-            .padding (.bottom, 6)
+            .centeredWhenShort ()
+            // On a small iPhone the card the guide talks about can be past the edge.
+            .onChange (of: session.wantedHandCardID, initial: true) { _, card in
+                if let card { withAnimation { scroll.scrollTo (card, anchor: .center) } }
+            }
         }
-        .centeredWhenShort ()
         .frame (height: cardWidth * 1.5 + 22)
     }
 }

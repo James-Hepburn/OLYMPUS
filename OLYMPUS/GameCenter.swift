@@ -4,7 +4,8 @@ import Combine
 
 // MARK: - GameCenter
 
-/// Signs the player in. Nothing happens until they open online play.
+/// Signs the player in, and reports achievements and league points. It never interrupts:
+/// the sign-in sheet opens only when the player asks for it.
 final class GameCenter: ObservableObject {
     static let shared = GameCenter ()
 
@@ -18,6 +19,10 @@ final class GameCenter: ObservableObject {
     @Published private(set) var status: Status = .checking
     private var signInSheet: UIViewController?
     private var hasStarted = false
+    private var reported: [String: Double] = [:]
+    private var reportedPoints = 0
+    enum Page { case leaderboards, achievements }
+    static let leaderboardID = "olympus.league"
 
     nonisolated deinit {}
 
@@ -29,13 +34,47 @@ final class GameCenter: ObservableObject {
             signInSheet = sheet
             let player = GKLocalPlayer.local
             if player.isAuthenticated { status = player.isMultiplayerGamingRestricted ? .restricted : .signedIn }
-            else { status = .signedOut }
+            else { status = .signedOut; reported = [:]; reportedPoints = 0 }
+            report ()
         }
         // Without a connection Game Center may never answer.
         Task { [weak self] in
             try? await Task.sleep (for: .seconds (10))
             if let self, status == .checking { status = .signedOut }
         }
+    }
+
+    /// Sends whatever is new. After a failure it stays unreported, so the next match or launch sends it again.
+    func report () {
+        guard GKLocalPlayer.local.isAuthenticated else { return }
+        let profile = Player.shared.profile
+        var changes: [String: Double] = [:]
+        for achievement in Achievement.all {
+            let percent = 100 * Double (achievement.value (profile)) / Double (achievement.goal)
+            if percent > reported [achievement.gameCenterID] ?? 0 { changes [achievement.gameCenterID] = percent }
+        }
+        if !changes.isEmpty {
+            let updates = changes.map { id, percent in
+                let update = GKAchievement (identifier: id)
+                update.percentComplete = percent
+                update.showsCompletionBanner = false // the win screen already says so
+                return update
+            }
+            Task { if (try? await GKAchievement.report (updates)) != nil { reported.merge (changes, uniquingKeysWith: max) } }
+        }
+        let points = profile.leaguePoints
+        if points != reportedPoints {
+            Task {
+                if (try? await GKLeaderboard.submitScore (points, context: 0, player: GKLocalPlayer.local, leaderboardIDs: [Self.leaderboardID])) != nil { reportedPoints = points }
+            }
+        }
+    }
+
+    /// Opens Game Center, or its sign-in sheet. Returns `false` if iOS offers neither.
+    func open (_ page: Page) -> Bool {
+        guard GKLocalPlayer.local.isAuthenticated else { return signIn () }
+        GKAccessPoint.shared.trigger (state: page == .leaderboards ? .leaderboards : .achievements) {}
+        return true
     }
 
     /// Shows Apple's sign-in sheet. Returns `false` if iOS doesn't offer one, which

@@ -17,6 +17,17 @@ struct CardView: View {
     @Environment(\.cardFrame) private var frame
     @Environment(\.hasGoldLabours) private var hasGoldLabours
 
+    /// The colours of the frame look in use, or `nil` for the plain border.
+    private var frameColors: [String]? {
+        switch frame {
+        case "frame_heroic":     return StuddedFrame.gold
+        case "frame_underworld": return ["F4A0FF", "7A1E9C", "D45CFF", "3A0F55"]
+        case "frame_sea":        return ["D8FFF6", "1F9AA8", "7FE8E0", "0E4C6A"]
+        case "frame_golden":     return ["FFFFFF", "E8D08A", "FFFBEA", "C89A3C"]
+        default: return hasGoldLabours && !card.isToken && Labour.all.contains { $0.card.name == card.name } ? StuddedFrame.gold : nil
+        }
+    }
+
     private var height: CGFloat { width * 1.5 }
     private var typeColor: Color { Color (hex: card.type.borderColors [0]) }
     private var shownCost: Int { cost ?? card.manaCost }
@@ -67,7 +78,7 @@ struct CardView: View {
                 .strokeBorder (LinearGradient (colors: card.type.borderColors.map { Color (hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing),
                                lineWidth: width * 0.022)
         }
-        .overlay { if frame == "frame_heroic" || (hasGoldLabours && !card.isToken && Labour.all.contains { $0.card.name == card.name }) { HeroicFrame (width: width) } }
+        .overlay { if let colors = frameColors { StuddedFrame (width: width, colors: colors) } }
         .overlay { if isSelected { RoundedRectangle (cornerRadius: width * 0.08).strokeBorder (.white, lineWidth: 3) } }
         .overlay { if isDimmed { RoundedRectangle (cornerRadius: width * 0.08).fill (.black.opacity (0.35)) } }
         .shadow (color: isSelected ? .white.opacity (0.8) : (isGlowing ? .green : .black.opacity (0.5)), radius: isSelected || isGlowing ? 6 : 4)
@@ -102,16 +113,18 @@ struct CardView: View {
     }
 }
 
-/// The gold border from level 30, with a stud in each corner.
-private struct HeroicFrame: View {
+/// A shining border with a stud in each corner.
+private struct StuddedFrame: View {
+    static let gold = ["FFF3B8", "E09A20", "FFE58A", "A8650F"]
     let width: CGFloat
+    let colors: [String]
 
     var body: some View {
-        let gold = LinearGradient (colors: [Color (hex: "FFF3B8"), Color (hex: "E09A20"), Color (hex: "FFE58A"), Color (hex: "A8650F")], startPoint: .topLeading, endPoint: .bottomTrailing)
-        RoundedRectangle (cornerRadius: width * 0.08).strokeBorder (gold, lineWidth: width * 0.035)
+        let shine = LinearGradient (colors: colors.map { Color (hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
+        RoundedRectangle (cornerRadius: width * 0.08).strokeBorder (shine, lineWidth: width * 0.035)
             .overlay {
                 ForEach ([Alignment.topTrailing, .bottomLeading, .bottomTrailing, .topLeading].indices, id: \.self) { i in
-                    Rectangle ().fill (gold).frame (width: width * 0.075, height: width * 0.075).rotationEffect (.degrees (45))
+                    Rectangle ().fill (shine).frame (width: width * 0.075, height: width * 0.075).rotationEffect (.degrees (45))
                         .frame (maxWidth: .infinity, maxHeight: .infinity, alignment: [.topTrailing, .bottomLeading, .bottomTrailing, .topLeading] [i])
                 }
                 .padding (width * 0.012)

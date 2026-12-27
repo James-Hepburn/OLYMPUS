@@ -308,7 +308,7 @@ func testProgress () {
         var p = Profile (); expect (p.level == 1 && p.title == "Mortal" && p.ownedCards.count == 28 && p.boosters == 0, "a new player")
         p.add (XP.total (for: 40), to: .xp, device: "a"); expect (p.level == 40 && p.ownedCards.count == 58 && p.title == "Titan" && p.laurels == 0 && p.boosters == 8, "level 40")
         p.add (1100, to: .xp, device: "a"); expect (p.laurels == 2 && p.step == (100, 500), "laurels")
-        expect (Look.all.allSatisfy { p.owns ($0) || $0.stars > 0 }, "all level looks")
+        expect (Look.all.allSatisfy { p.owns ($0) || $0.stars > 0 || $0.product != nil }, "all level looks")
     }
     do { // Boosters
         var p = Profile (); p.add (XP.total (for: 10), to: .xp, device: "a")
@@ -426,9 +426,9 @@ func testPlayer () {
     expect (a.profile.level == 10 && a.played == 107 && a.streak == 3 && a.profile.bestStreak == 9, "the old record comes along")
     a = Player (defaults: phone, cloud: cloud); expect (a.profile.xp == 1080 && a.played == 107, "only once")
     let b = Player (defaults: tablet, cloud: cloud); expect (b.profile.level == 10 && b.streak == 0, "a new device catches up")
-    let gain = b.finish (won: true, xp: 90); expect (gain == Gain (xp: 90, isDoubled: false, from: 10, to: 10, laurels: 0), "a win")
-    expect (b.finish (won: true, xp: 90).rewards == [Reward.at (11)!], "a level")
-    _ = a.finish (won: false, xp: 25); expect (a.profile.xp == 1285 && a.streak == 0, "both devices count")
+    let gain = b.finish (Outcome (won: true, xp: 90)); expect (gain == Gain (xp: 90, from: 10, to: 10, laurels: 0, achievements: []), "a win")
+    expect (b.finish (Outcome (won: true, xp: 90)).rewards == [Reward.at (11)!], "a level")
+    _ = a.finish (Outcome (won: false, xp: 25)); expect (a.profile.xp == 1285 && a.streak == 0, "both devices count")
     expect (Player (defaults: tablet, cloud: cloud).profile == a.profile, "and agree")
 
     var deck = a.newDeck ()!; expect (deck.id == 1 && a.deck == .starter && a.decks.count == 1, "a new deck isn't used until chosen")
@@ -438,9 +438,56 @@ func testPlayer () {
     a.choose (Look.named ("board_summit")!); expect (a.look (.board).id == "board_bg", "looks must be earned")
     a.choose (Look.named ("back_laurel")!); expect (Player (defaults: phone, cloud: nil).look (.back).id == "back_laurel", "and are remembered")
 
-    cloud.saved ["profile"] = Data ("newer".utf8); _ = a.finish (won: true, xp: 40)
+    cloud.saved ["profile"] = Data ("newer".utf8); _ = a.finish (Outcome (won: true, xp: 40))
     expect (cloud.data (forKey: "profile") == Data ("newer".utf8), "unreadable data is left alone")
     expect ((try? JSONDecoder ().decode (Profile.self, from: Data ("{}".utf8))) == Profile (), "missing parts are fine")
+}
+
+// MARK: Leagues, achievements, shop
+
+func testLeagues () {
+    do { // Points
+        var p = Profile (); expect (p.league == .bronze && p.rank (won: false, against: .gold, device: "a") == 0 && p.leaguePoints == 0, "never below zero")
+        expect (p.rank (won: true, against: .bronze, device: "a") == 30 && p.rank (won: true, against: .silver, device: "a") == 40 && p.rank (won: false, against: .bronze, device: "a") == -15 && p.leaguePoints == 55, "points")
+        for _ in 0..<2 { _ = p.rank (won: true, against: .bronze, device: "a") }; expect (p.league == .silver && p.leaguePoints == 115, "silver")
+        expect (p.rank (won: false, against: .bronze, device: "a") == -15 && p.rank (won: false, against: .bronze, device: "a") == 0 && p.league == .silver, "never leaves a league")
+        expect (p.rank (won: true, against: .bronze, device: "a") == 20 && p.leaguePoints == 120, "wins count at once")
+        var q = p; for _ in 0..<5 { _ = p.rank (won: false, against: .bronze, device: "a"); _ = q.rank (won: false, against: .bronze, device: "b") }
+        expect (p.merged (with: q).leaguePoints == 100 && p.merged (with: q) == q.merged (with: p), "even across devices")
+        // Someone who wins half their matches gets there, in about the promised time.
+        var total = 0; for _ in 0..<400 { var r = Profile (), n = 0; while r.league != .olympian && n < 5000 { _ = r.rank (won: Bool.random (), against: r.league, device: "a"); n += 1 }; total += n }
+        expect ((90...170).contains (total / 400), "an even player needs about 130 matches: \(total / 400)")
+    }
+    do { // Achievements
+        expect (Achievement.all.count == 17 && Achievement.all.reduce (0) { $0 + $1.points } == 1000 && Set (Achievement.all.map (\.id)).count == 17, "17 worth 1,000")
+        expect (Achievement.all.allSatisfy { !$0.isDone (Profile ()) }, "nobody starts with one")
+        let p = Player (defaults: nil, cloud: nil); p.finishGuide ()
+        expect (p.finish (Outcome (won: true, xp: 90, opponent: .god, hasPig: true)).achievements.map (\.id) == ["first_win", "beat_god", "pig"], "earned in a match")
+        expect (p.finish (Outcome (won: true, xp: 90, opponent: .god, hasPig: true)).achievements.isEmpty, "only once")
+        var d = p.newDeck ()!; p.choose (d); expect (p.finish (Outcome (won: true, xp: 40)).achievements.isEmpty, "a copy of the starter deck doesn't count")
+        d.cards.removeAll { $0 == "Harpy" }; d.cards.append ("Centaur"); p.save (d); expect (p.deck.id == 1 && p.finish (Outcome (won: true, xp: 40)).achievements.map (\.id) == ["own_deck"], "a changed one does")
+        let g = p.finish (Outcome (won: true, xp: 100, opponent: .online, rival: .gold)); expect (g.points == 40 && g.league == nil && g.achievements.map (\.id) == ["streak_5", "online_win"], "online")
+        for _ in 0..<40 { _ = p.finish (Outcome (won: true, xp: 0, opponent: .online, rival: .olympian)) }; expect (Achievement.all.first { $0.id == "olympian" }!.isDone (p.profile), "olympian")
+    }
+    do { // Closing the app during a match that counts
+        let name = "olympus.test.ranked", d = UserDefaults (suiteName: name)!; d.removePersistentDomain (forName: name); defer { d.removePersistentDomain (forName: name) }
+        let p = Player (defaults: d, cloud: nil); for _ in 0..<2 { _ = p.finish (Outcome (won: true, xp: 0, opponent: .online, rival: .bronze)) }
+        p.startRanked (); let q = Player (defaults: d, cloud: nil); expect (q.profile.leaguePoints == 45 && q.streak == 0 && q.profile [.losses] == 1, "is a loss")
+        expect (Player (defaults: d, cloud: nil).profile.leaguePoints == 45, "once")
+    }
+    do { // Shop
+        expect (Shop.offers (bought: [], level: 1) == Shop.all, "everything")
+        expect (!Shop.offers (bought: [], level: 40).contains (Shop.boosters), "no boosters at level 40")
+        expect (Shop.offers (bought: [Shop.blessing], level: 5) == Shop.looks, "nothing that would do nothing")
+        expect (Shop.offers (bought: [Shop.sea], level: 5) == [Shop.boosters, Shop.blessing, Shop.underworld, Shop.golden], "no paying twice")
+        expect (Shop.offers (bought: [Shop.patron], level: 5).isEmpty, "the patron has it all")
+        let p = Player (defaults: nil, cloud: nil), look = Look.named ("board_sea")!; p.choose (look); expect (p.look (.board).id == "board_bg", "not yet bought")
+        p.setPurchases ([Shop.patron]); p.choose (look); expect (p.look (.board) == look && p.hasBlessing, "bought"); p.setPurchases ([]); expect (p.look (.board).id == "board_bg", "refunded")
+        p.addBoosters (order: "1"); p.addBoosters (order: "1"); expect (p.profile.boosters == 3, "an order counts once"); p.useBooster ()
+        expect (p.finish (Outcome (won: true, xp: 40)).xp == 80, "a booster doubles"); p.setPurchases ([Shop.blessing])
+        expect (p.finish (Outcome (won: true, xp: 40)).xp == 120 && p.finish (Outcome (won: false, xp: 25)).xp == 50, "with the Blessing it triples")
+        expect (p.finish (Outcome (won: true, xp: 125, labour: Labour.all [0], stars: 1, isPrize: true)).xp == 125 && p.profile.boostedWinsLeft == 3, "a Labour's prize is never multiplied")
+    }
 }
 
 // MARK: AI
@@ -600,10 +647,11 @@ func testAI () {
     do { // Everyone brings their own deck, and a cheat gets the starter deck
         let c = Center (); var mine = Deck (id: 1, name: "", cards: []); mine.fill (from: Set (Card.allCards.map (\.name)))
         let links = (Link (c), Link (c)), cheat = Array (repeating: "Zeus", count: 28)
-        let a = MultiplayerManager (deck: mine.cards, timing: quick) { links.0 }, b = MultiplayerManager (deck: cheat, timing: quick) { links.1 }
+        let a = MultiplayerManager (deck: mine.cards, league: .gold, timing: quick) { links.0 }, b = MultiplayerManager (deck: cheat, timing: quick) { links.1 }
         a.findMatch (); b.findMatch (); await until ("matched") { a.state == .matched && b.state == .matched }
         func names (_ m: MultiplayerManager) -> [String] { let p = a.latest! [m.mySide]; return (p.hand + p.deck).map (\.name).sorted () }
         expect (names (a) == mine.cards.sorted () && names (b) == Deck.starter.cards.sorted (), "own decks online")
+        expect (a.isRanked && a.opponentLeague == .bronze && b.opponentLeague == .gold, "leagues are exchanged")
         a.leave (); b.leave ()
     }
     do { // Quit
@@ -644,7 +692,7 @@ func testAI () {
 let started = Date ()
 testRules (); print ("rules done")
 testNewCards (); print ("new cards done")
-testProgress (); testPlayer (); testLabours (); print ("progress done")
+testProgress (); testPlayer (); testLabours (); testLeagues (); print ("progress done")
 testGuide (); print ("guide done")
 testInvariants (); print ("invariants done")
 testAI (); print ("ai done")

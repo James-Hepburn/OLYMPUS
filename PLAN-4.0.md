@@ -1,6 +1,6 @@
 # OLYMPUS 4.0 plan
 
-Status: approved 27 December 2026. Steps 1 (cards), 2 (decks and XP) and 3 (the Twelve Labours) are built. The card tables show the final numbers.
+Status: approved 27 December 2026. Steps 1 (cards), 2 (decks and XP), 3 (the Twelve Labours) and 4 (leagues, achievements and the shop) are built. The card tables show the final numbers.
 
 **The rule:** XP earns cards. Leagues depend only on online results. Boosters only speed up XP.
 

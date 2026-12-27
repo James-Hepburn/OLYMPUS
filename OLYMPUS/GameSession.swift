@@ -122,6 +122,7 @@ final class GameSession: ObservableObject {
     /// Called when the board appears.
     func start () {
         guard log.isEmpty else { return }
+        if case .online (let manager) = mode, manager.isRanked { Player.shared.startRanked () }
         announce (match.events)
         work ()
     }
@@ -147,7 +148,10 @@ final class GameSession: ObservableObject {
     /// Stops all pending work. Quitting an online match forfeits it.
     func quit () {
         stop ()
-        if case .online (let manager) = mode { manager.leave () }
+        guard case .online (let manager) = mode else { return }
+        // Leaving is a loss, unless the opponent has just given up too.
+        if !hasRecordedResult { record (won: manager.latest?.winner == mySide, forfeited: true) }
+        manager.leave ()
     }
 
     private func stop () {
@@ -170,6 +174,12 @@ final class GameSession: ObservableObject {
     private var goal: Guide.Goal? {
         guard case .guided = mode, Guide.steps.indices.contains (lesson) else { return nil }
         return Guide.steps [lesson].goal
+    }
+
+    /// The card in hand the guide wants played now, so the hand can bring it into view.
+    var wantedHandCardID: Card.ID? {
+        guard isMyTurn, !isBusy, case .play (let name, _) = goal else { return nil }
+        return me.hand.first { $0.name == name }?.id
     }
 
     /// `true` if `card` is what the guide wants played or used to attack.
@@ -427,14 +437,27 @@ final class GameSession: ObservableObject {
         guard !hasRecordedResult else { return }
         hasRecordedResult = true
         clearSelection ()
+        record (won: won, forfeited: isOnline && me.health > 0 && them.health > 0)
+        Feedback.shared.play (won ? .win : .lose)
+    }
+
+    private func record (won: Bool, forfeited: Bool) {
+        hasRecordedResult = true
         if let opponent {
             // An online match that ends with both heroes alive was forfeited.
-            var xp = XP.reward (won: won, against: opponent, turns: me.turnsTaken, forfeited: isOnline && me.health > 0 && them.health > 0)
-            if let labour, won, Player.shared.profile.stars (of: labour) == 0 { xp = labour.xp }
+            let xp = XP.reward (won: won, against: opponent, turns: me.turnsTaken, forfeited: forfeited)
+            var outcome = Outcome (won: won, xp: xp, opponent: opponent, labour: labour)
+            if let labour, won, Player.shared.profile.stars (of: labour) == 0 { outcome.xp = labour.xp; outcome.isPrize = true }
             stars = labour?.stars (in: match) ?? 0
-            gain = Player.shared.finish (won: won, xp: xp, labour: labour, stars: stars)
+            outcome.stars = stars
+            outcome.hasPig = me.has ("Pig")
+            // A win against someone who left at once gives no points, like XP.
+            if case .online (let manager) = mode, manager.isRanked, !won || xp > 0 { outcome.rival = manager.opponentLeague }
+            gain = Player.shared.finish (outcome)
+        } else if won {
+            Player.shared.finishGuide ()
         }
-        Feedback.shared.play (won ? .win : .lose)
+        GameCenter.shared.report ()
     }
 
     /// Who the player is up against, or `nil` in the guided match.

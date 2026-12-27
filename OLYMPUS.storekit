@@ -1,0 +1,102 @@
+{
+  "identifier": "5F2D8BA1",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "0.99",
+      "familyShareable": false,
+      "internalID": "720000001",
+      "localizations": [
+        {
+          "description": "Double XP for 15 wins",
+          "displayName": "3 Boosters",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "emre.OLYMPUS.boosters3",
+      "referenceName": "3 Boosters",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "720000002",
+      "localizations": [
+        {
+          "description": "Double match XP forever",
+          "displayName": "Blessing of Athena",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "emre.OLYMPUS.blessing",
+      "referenceName": "Blessing of Athena",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "720000003",
+      "localizations": [
+        {
+          "description": "A card back, a board and a frame",
+          "displayName": "Underworld Looks",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "emre.OLYMPUS.looks.underworld",
+      "referenceName": "Underworld Looks",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "720000004",
+      "localizations": [
+        {
+          "description": "A card back, a board and a frame",
+          "displayName": "Sunken Temple Looks",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "emre.OLYMPUS.looks.sea",
+      "referenceName": "Sunken Temple Looks",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "720000005",
+      "localizations": [
+        {
+          "description": "A card back, a board and a frame",
+          "displayName": "Golden Age Looks",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "emre.OLYMPUS.looks.golden",
+      "referenceName": "Golden Age Looks",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "7.99",
+      "familyShareable": false,
+      "internalID": "720000006",
+      "localizations": [
+        {
+          "description": "The Blessing and all three look packs",
+          "displayName": "Patron of Olympus",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "emre.OLYMPUS.patron",
+      "referenceName": "Patron of Olympus",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {},
+  "subscriptionGroups": [],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

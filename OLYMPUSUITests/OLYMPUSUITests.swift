@@ -1,3 +1,4 @@
+import StoreKitTest
 import XCTest
 
 /// Taps through the real app.
@@ -10,8 +11,8 @@ final class OLYMPUSUITests: XCTestCase {
     }
 
     /// Starts with a set amount of XP that isn't saved, so every run is the same.
-    private func launch (xp: Int = 0, demo: String? = nil, boost: Bool = false, labours: Int = 0) {
-        app.launchArguments = ["-testXP", "\(xp)", "-testLabours", "\(labours)", "-testBoost", boost ? "YES" : "NO", "-hasSeenGuide", xp > 0 ? "YES" : "NO"] + (demo.map { ["-demo", $0] } ?? [])
+    private func launch (xp: Int = 0, demo: String? = nil, boost: Bool = false, labours: Int = 0, ranked: Int = 0) {
+        app.launchArguments = ["-testXP", "\(xp)", "-testRanked", "\(ranked)", "-testLabours", "\(labours)", "-testBoost", boost ? "YES" : "NO", "-hasSeenGuide", xp > 0 ? "YES" : "NO"] + (demo.map { ["-demo", $0] } ?? [])
         app.launch ()
         if demo == nil { XCTAssertTrue (app.buttons ["Play"].waitForExistence (timeout: 15)) }
     }
@@ -57,7 +58,7 @@ final class OLYMPUSUITests: XCTestCase {
         item ("The Mortal. Health 5").tap ()
         guide ("more mana every turn"); app.buttons ["End Turn"].tap ()
 
-        guide ("Perseus doesn't"); play ("Perseus")
+        guide ("Perseus doesn't"); sleep (1); shot ("guide perseus"); play ("Perseus")
         guide ("Tap Perseus, then"); shot ("guide 5")
         item ("Perseus, attack").tap ()
         // The enemy's Harpy is higher up the screen than ours.
@@ -175,5 +176,44 @@ final class OLYMPUSUITests: XCTestCase {
         XCTAssertTrue (item ("Erymanthian Boar. ").exists)
         app.buttons ["Play Again"].tap ()
         XCTAssertTrue (item ("Wild Boar. Health 25").exists)
+    }
+
+    func testGlory () {
+        launch (xp: 1500, labours: 6, ranked: 13)
+        app.buttons ["Glory"].tap ()
+        XCTAssertTrue (item ("Gold League, 300 points").exists); sleep (1); shot ("glory 1")
+        app.swipeUp (); sleep (1); shot ("glory 2")
+        app.navigationBars.buttons.firstMatch.tap ()
+        XCTAssertFalse (app.buttons ["Shop"].exists, "no shop without the App Store")
+    }
+
+    func testShop () throws {
+        // The iOS 26.3 simulator ignores the test store and asks the real App Store instead.
+        guard #available (iOS 27.0, *) else { throw XCTSkip ("the test store needs iOS 27") }
+        let file = URL (fileURLWithPath: #filePath).deletingLastPathComponent ().deletingLastPathComponent ().appendingPathComponent ("OLYMPUS.storekit")
+        // The test store can only serve an app that is already installed.
+        launch (xp: 1500)
+        let session = try SKTestSession (contentsOf: file)
+        session.resetToDefaultState ()
+        session.clearTransactions ()
+        session.disableDialogs = true
+        defer { session.clearTransactions () }
+
+        launch (xp: 1500)
+        XCTAssertTrue (app.buttons ["Shop"].waitForExistence (timeout: 50)); shot ("shop menu")
+        app.buttons ["Shop"].tap ()
+        XCTAssertTrue (app.buttons ["Buy 3 Boosters for $0.99"].waitForExistence (timeout: 10)); sleep (1); shot ("shop 1")
+        app.swipeUp (); sleep (1); shot ("shop 2")
+        app.swipeDown ()
+        app.buttons ["Buy 3 Boosters for $0.99"].tap (); sleep (3)
+        app.buttons ["Buy Underworld Looks for $1.99"].tap ()
+        XCTAssertTrue (app.buttons ["Buy Underworld Looks for $1.99"].waitForNonExistence (timeout: 10))
+        XCTAssertFalse (app.buttons ["Buy Patron of Olympus for $7.99"].exists, "never sells the same thing twice")
+        app.buttons ["Buy Blessing of Athena for $4.99"].tap ()
+        XCTAssertTrue (app.buttons ["Buy 3 Boosters for $0.99"].waitForNonExistence (timeout: 10)); shot ("shop 3")
+        app.navigationBars.buttons.firstMatch.tap ()
+        item ("Level 12").tap ()
+        XCTAssertTrue (app.staticTexts ["Boosters: 5"].waitForExistence (timeout: 5)); shot ("shop 4")
+        app.swipeUp (velocity: .slow); sleep (1); shot ("shop 5")
     }
 }

@@ -12,6 +12,24 @@ protocol CloudStore: AnyObject {
 
 extension NSUbiquitousKeyValueStore: CloudStore {}
 
+// MARK: - Outcome
+
+/// How a finished match went.
+nonisolated struct Outcome {
+    var won: Bool
+    var xp: Int
+    var opponent = XP.Opponent.mortal
+    var labour: Labour?
+    /// The stars earned in this match, if it was a Labour.
+    var stars = 0
+    /// The XP is a Labour's one-time prize.
+    var isPrize = false
+    /// The opponent's league, if the match counts for the league.
+    var rival: League?
+    /// There was a pig on the player's side at the end.
+    var hasPig = false
+}
+
 // MARK: - Player
 
 /// The person playing: their saved progress, decks and looks. Saved on the device and
@@ -20,7 +38,13 @@ final class Player: ObservableObject {
     static let shared = Player.standard ()
 
     /// Choices that stay on this device.
-    private struct Local: Codable { var streak = 0, deck = 0, looks: [String: String] = [:] }
+    private struct Local: Codable {
+        var streak = 0, deck = 0, looks: [String: String] = [:]
+        /// What the App Store last said this player owns, so it works offline.
+        var purchases: Set<String>?
+        /// A match that counts has started and not finished.
+        var isRanked: Bool?
+    }
 
     @Published private(set) var profile = Profile ()
     @Published private var local = Local ()
@@ -41,6 +65,8 @@ final class Player: ObservableObject {
         if let data = defaults?.data (forKey: "local"), let saved = try? JSONDecoder ().decode (Local.self, from: data) { local = saved }
         if let data = defaults?.data (forKey: "profile"), let saved = try? JSONDecoder ().decode (Profile.self, from: data) { profile = saved }
         else { bringOldRecord () }
+        // The app was closed during a match that counts. The opponent has won it.
+        if local.isRanked == true { _ = finish (Outcome (won: false, xp: 0, opponent: .online, rival: .bronze)) }
         guard let cloud else { return }
         observer = NotificationCenter.default.addObserver (
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: cloud, queue: .main) { [weak self] _ in
@@ -64,8 +90,9 @@ final class Player: ObservableObject {
                 player.profile.add (5, to: .losses, device: player.device)
                 player.profile.reach (streak: 6)
                 player.local.streak = 4
-                for labour in Labour.all.prefix (UserDefaults.standard.integer (forKey: "testLabours")) { _ = player.profile.win (labour, stars: 3) }
+                for labour in Labour.all.prefix (UserDefaults.standard.integer (forKey: "testLabours")) { _ = player.profile.win (labour, stars: labour.id % 3 == 0 ? 3 : 7) }
                 if UserDefaults.standard.bool (forKey: "testBoost") { player.useBooster () }
+                for _ in 0..<UserDefaults.standard.integer (forKey: "testRanked") { _ = player.profile.rank (won: true, against: .bronze, device: player.device) }
             }
             return player
         }
@@ -118,16 +145,41 @@ final class Player: ObservableObject {
     var streak: Int { local.streak }
     var played: Int { profile [.wins] + profile [.losses] }
 
-    /// `stars` are the ones earned in this match, if it was one of the Labours.
-    func finish (won: Bool, xp: Int, labour: Labour? = nil, stars: Int = 0) -> Gain {
-        let before = profile
+    /// Call when a match that counts begins, so that closing the app doesn't avoid a loss.
+    func startRanked () { local.isRanked = true; save () }
+
+    func finishGuide () {
+        guard profile [.guided] == 0 else { return }
+        profile.add (1, to: .guided, device: device)
+        save ()
+    }
+
+    func finish (_ outcome: Outcome) -> Gain {
+        let before = profile, won = outcome.won, labour = outcome.labour
         var prizes: [Reward] = []
-        if let labour, won { prizes = profile.win (labour, stars: stars) }
-        let gained = profile.finish (won: won, xp: xp, device: device)
+        if let labour, won { prizes = profile.win (labour, stars: outcome.stars) }
+        let gained = profile.finish (won: won, xp: outcome.xp, isPrize: outcome.isPrize, isBlessed: hasBlessing, device: device)
+        let points = outcome.rival.map { profile.rank (won: won, against: $0, device: device) }
+        local.isRanked = nil
+        if won {
+            var counters: [Profile.Counter] = []
+            switch outcome.opponent {
+            case .hero where labour == nil: counters.append (.beatHero)
+            case .god:    counters.append (.beatGod)
+            case .online: counters.append (.onlineWins)
+            default: break
+            }
+            if deck.id != Deck.starter.id && Set (deck.cards) != Set (Deck.starter.cards) { counters.append (.deckWins) }
+            if outcome.hasPig { counters.append (.pigWins) }
+            for counter in counters { profile.add (1, to: counter, device: device) }
+        }
         local.streak = won ? local.streak + 1 : 0
         profile.reach (streak: local.streak)
         save ()
-        return Gain (xp: gained, isDoubled: gained > xp, from: before.level, to: profile.level, laurels: profile.laurels - before.laurels, prizes: prizes)
+        return Gain (xp: gained, from: before.level, to: profile.level, laurels: profile.laurels - before.laurels, prizes: prizes,
+                     multiplier: outcome.xp > 0 ? gained / outcome.xp : 1, points: points,
+                     league: profile.league > before.league ? profile.league : nil,
+                     achievements: Achievement.all.filter { !$0.isDone (before) && $0.isDone (profile) })
     }
 
     func useBooster () {
@@ -162,15 +214,30 @@ final class Player: ObservableObject {
         return new
     }
 
+    // MARK: Purchases
+
+    var purchases: Set<String> { Shop.expand (local.purchases ?? []) }
+    var hasBlessing: Bool { purchases.contains (Shop.blessing) }
+
+    func setPurchases (_ ids: Set<String>) {
+        guard ids != local.purchases ?? [] else { return }
+        local.purchases = ids
+        save ()
+    }
+
+    func addBoosters (order: String) { profile.addBoosters (order: order); save () }
+
     // MARK: Looks
 
+    func owns (_ look: Look) -> Bool { look.product.map (purchases.contains) ?? profile.owns (look) }
+
     func look (_ kind: Look.Kind) -> Look {
-        guard let look = local.looks [kind.rawValue].flatMap (Look.named), profile.owns (look) else { return .standard (kind) }
+        guard let look = local.looks [kind.rawValue].flatMap (Look.named), owns (look) else { return .standard (kind) }
         return look
     }
 
     func choose (_ look: Look) {
-        guard profile.owns (look) else { return }
+        guard owns (look) else { return }
         local.looks [look.kind.rawValue] = look.id
         save ()
     }
