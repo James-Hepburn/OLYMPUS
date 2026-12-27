@@ -97,11 +97,11 @@ nonisolated enum AIPlayer {
         let me = match [side], them = match [side.other]
 
         var score = healthValue (me.health) - healthValue (them.health)
-        score += boardValue (me) - boardValue (them)
+        score += boardValue (match, side) - boardValue (match, side.other)
         score += 2.6 * Double (min (me.hand.count, 8))
 
         // Heroes can only be attacked across an empty board.
-        let incoming = threat (them)
+        let incoming = threat (match, side.other)
         if me.board.isEmpty {
             score -= 1.2 * Double (incoming)
             if incoming >= me.health { score -= 400 }
@@ -118,31 +118,34 @@ nonisolated enum AIPlayer {
         return 2.0 * min (h, 10) + 1.0 * min (max (h - 10, 0), 10) + 0.45 * max (h - 20, 0)
     }
 
-    private static func threat (_ player: PlayerState) -> Int {
-        player.board.indices.reduce (0) { sum, i in
+    private static func threat (_ match: Match, _ side: Side) -> Int {
+        let player = match [side]
+        return player.board.indices.reduce (0) { sum, i in
             let card = player.board [i]
             if card.isBurdened { return sum }
-            let attack = player.attack (at: i) - card.fireBonus
+            let attack = match.attack (side, at: i) - card.fireBonus
             return sum + attack * (card.name == "Achilles" ? 2 : 1)
         }
     }
 
-    private static func boardValue (_ player: PlayerState) -> Double {
+    private static func boardValue (_ match: Match, _ side: Side) -> Double {
+        let player = match [side]
         var total = 0.0
         for (i, card) in player.board.enumerated () {
-            let attack = Double (player.attack (at: i) - card.fireBonus)
+            let attack = Double (match.attack (side, at: i) - card.fireBonus)
             // Damage heals at end of turn, so a wounded creature is only slightly worse.
             let health = Double (card.maxHealth) - 0.25 * Double (card.damage)
-            var value = 1.6 * attack + 1.1 * health + ability (card.name)
+            var value = 1.6 * attack + 1.1 * health + ability (card)
             if card.isShielded { value += 3.5 }
+            if card.isDipped { value += 0.5 * value }
             if card.isBurdened { value -= 1.6 * attack + 0.5 }
             total += value
         }
         return total
     }
 
-    private static func ability (_ name: String) -> Double {
-        switch name {
+    private static func ability (_ card: Card) -> Double {
+        switch card.name {
         case "Medusa":   return 6
         case "Hades":    return 4
         case "Apollo":   return 4
@@ -152,6 +155,11 @@ nonisolated enum AIPlayer {
         case "Minotaur": return 2
         case "Leonidas": return 2
         case "Medea":    return 2
+        case "Aphrodite", "Persephone", "Charybdis":  return 4
+        case "Geryon":                                return card.isToken ? 1.5 : 6
+        case "Hephaestus", "Scylla", "Cretan Bull":   return 3
+        case "Echidna", "Hector", "Fury", "Shade":    return 2
+        case "Sphinx", "Triton", "Charon", "Hippolyta", "Theseus", "Mares of Diomedes", "Nemean Lion": return 1.5
         default:         return 0
         }
     }

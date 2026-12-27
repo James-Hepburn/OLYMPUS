@@ -5,7 +5,7 @@ import SwiftUI
 /// The main menu.
 struct ContentView: View {
 
-    private enum Page: Hashable { case howToPlay, allCards }
+    private enum Page: Hashable { case howToPlay, collection, level }
 
     @State private var path: [Page] = []
     @State private var isChoosingDifficulty = false
@@ -13,7 +13,7 @@ struct ContentView: View {
     @State private var isOnline = false
     @State private var isGuided = false
     @State private var isShowingSettings = false
-    @State private var stats = PlayerStats.current
+    @ObservedObject private var player = Player.shared
     @AppStorage("hasSeenGuide") private var hasSeenGuide = false
 
     var body: some View {
@@ -26,10 +26,19 @@ struct ContentView: View {
                     Text (record).font (.subheadline.weight (.semibold)).foregroundStyle (.white.opacity (0.85))
                     Spacer ()
                     Spacer ()
+                    Button { path = [.level] } label: {
+                        LevelBar (profile: player.profile)
+                            .padding (12)
+                            .background (Color.panel.opacity (0.9), in: RoundedRectangle (cornerRadius: 8))
+                            .overlay { RoundedRectangle (cornerRadius: 8).strokeBorder (Color.gold.opacity (0.45), lineWidth: 1.5) }
+                            .frame (maxWidth: 280)
+                    }
+                    .buttonStyle (.plain)
+                    .accessibilityHint ("Shows levels, boosters and looks")
                     Button ("Play") { play () }.buttonStyle (OlympusButtonStyle (prominent: true))
                     Button ("Play Online") { isOnline = true }
                     Button ("How to Play") { path = [.howToPlay] }
-                    Button ("Card Collection") { path = [.allCards] }
+                    Button ("Cards & Decks") { path = [.collection] }
                 }
                 .buttonStyle (OlympusButtonStyle ())
                 .padding (.horizontal, 24)
@@ -45,7 +54,8 @@ struct ContentView: View {
             .navigationDestination (for: Page.self) { page in
                 switch page {
                 case .howToPlay: HowToPlayView { isGuided = true }
-                case .allCards:  AllCardsView ()
+                case .collection: CollectionView ()
+                case .level:     LevelView ()
                 }
             }
         }
@@ -58,24 +68,22 @@ struct ContentView: View {
             }
         }
         .sheet (isPresented: $isShowingSettings) { SettingsView () }
-        .fullScreenCover (item: $difficulty, onDismiss: refresh) { GameBoardView (mode: .ai ($0)) }
-        .fullScreenCover (isPresented: $isGuided, onDismiss: refresh) { GameBoardView (mode: .guided) }
-        .fullScreenCover (isPresented: $isOnline, onDismiss: refresh) { OnlineLobbyView () }
+        .fullScreenCover (item: $difficulty) { GameBoardView (mode: .ai ($0)) }
+        .fullScreenCover (isPresented: $isGuided) { GameBoardView (mode: .guided) }
+        .fullScreenCover (isPresented: $isOnline) { OnlineLobbyView () }
     }
 
     private var record: String {
-        guard stats.played > 0 else { return "May the gods favour you." }
-        let streak = stats.streak > 1 ? "  •  \(stats.streak) in a row" : ""
-        return "\(stats.wins) won, \(stats.losses) lost\(streak)"
+        guard player.played > 0 else { return "May the gods favour you." }
+        let streak = player.streak > 1 ? "  •  \(player.streak) in a row" : ""
+        return "\(player.profile [.wins]) won, \(player.profile [.losses]) lost\(streak)"
     }
 
     /// A newcomer's first match is the guided one. Quitting it is enough to be done with it.
     private func play () {
-        if stats.played == 0 && !hasSeenGuide { hasSeenGuide = true; isGuided = true }
+        if player.played == 0 && !hasSeenGuide { hasSeenGuide = true; isGuided = true }
         else { isChoosingDifficulty = true }
     }
-
-    private func refresh () { stats = PlayerStats.current }
 }
 
 // MARK: - DifficultyPicker

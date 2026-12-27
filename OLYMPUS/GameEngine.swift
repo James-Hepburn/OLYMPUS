@@ -28,18 +28,6 @@ nonisolated struct PlayerState: Codable, Equatable {
 
     func has (_ name: String) -> Bool { board.contains { $0.name == name } }
 
-    /// Mana needed to play `card`, including Medea's discount.
-    func cost (of card: Card) -> Int {
-        card.type == .spell && has ("Medea") ? max (0, card.manaCost - 1) : card.manaCost
-    }
-
-    /// Attack of the creature at `index`, including Prometheus's Fire and Ares's aura.
-    func attack (at index: Int) -> Int {
-        let card = board [index]
-        let aura = board.contains { $0.name == "Ares" && $0.id != card.id } ? 1 : 0
-        return (card.attack ?? 0) + card.fireBonus + aura
-    }
-
     /// `true` if the creature at `index` stands next to a Leonidas.
     func isGuardedByLeonidas (at index: Int) -> Bool {
         (index > 0 && board [index - 1].name == "Leonidas") ||
@@ -83,6 +71,7 @@ nonisolated struct GameEvent: Codable, Equatable {
         case turnStarted, played, attacked, damaged, shieldBroken, died, summoned
         case heroDamaged, heroHealed, drew, burned, buffed, transformed, burdened
         case revived, blocked, won
+        case returned, stolen, banished, dipped, saved, grew
     }
     var kind: Kind
     /// Who did it. For damage, healing and deaths: whose hero or creature it was.
@@ -119,6 +108,12 @@ nonisolated struct GameEvent: Codable, Equatable {
         case .burdened:     return "\(whose) \(name) can't attack next turn."
         case .revived:      return "\(whose) \(name) returns from the dead!"
         case .blocked:      return "\(whose) Poseidon protects the creatures."
+        case .returned:     return "\(whose) \(name) returns to \(mine ? "your" : "their") hand."
+        case .stolen:       return "\(who) took control of \(name)!"
+        case .banished:     return "\(whose) \(name) wanders off, back into the deck."
+        case .dipped:       return "\(whose) \(name) is dipped in the Styx."
+        case .saved:        return "The Styx saves \(mine ? "your" : "the enemy") \(name)!"
+        case .grew:         return nil
         case .won:          return mine ? "Victory!" : "Defeat."
         }
     }
@@ -136,7 +131,7 @@ nonisolated struct Match: Codable, Equatable {
     static let bonusManaTurns = 3
     /// Bumped whenever the saved format or the rules change, so mismatched app
     /// versions never play each other online.
-    static let version = 3
+    static let version = 4
 
     var version = Match.version
     var one = PlayerState ()
@@ -169,28 +164,68 @@ nonisolated struct Match: Codable, Equatable {
 
     // MARK: Queries
 
+    /// Mana `side` needs to play `card`, including Medea's discount and the Sphinx's toll.
+    func cost (of card: Card, for side: Side) -> Int {
+        guard card.type == .spell else { return card.manaCost }
+        return max (0, card.manaCost - (self [side].has ("Medea") ? 1 : 0) + (self [side.other].has ("Sphinx") ? 1 : 0))
+    }
+
+    /// Attack of the creature at `index`, including every bonus and aura.
+    func attack (_ side: Side, at index: Int) -> Int {
+        let board = self [side].board, card = board [index]
+        var total = (card.attack ?? 0) + card.fireBonus + card.attackBonus
+        for other in board where other.id != card.id {
+            if other.name == "Ares" { total += 1 }
+            if other.name == "Echidna" && card.type == .monster { total += 1 }
+        }
+        if self [side.other].has ("Aphrodite") { total -= 1 }
+        return max (0, total)
+    }
+
+    /// Whether `card` can attack on the turn it arrives on `side`'s board.
+    private func charges (_ card: Card, side: Side) -> Bool {
+        ["Perseus", "Atalanta", "Pegasus"].contains (card.name) || (card.type == .hero && self [side].has ("Hippolyta"))
+    }
+
+    /// The creatures on `side` that the other player's spells can affect.
+    private func open (toSpellsOn side: Side) -> [Card] {
+        // Poseidon shields his whole side. The Nemean Lion looks after himself.
+        self [side].has ("Poseidon") ? [] : self [side].board.filter { $0.name != "Nemean Lion" }
+    }
+
     /// What `side` must choose to play `card`, or why the card can't be played now.
     func requirement (for card: Card, side: Side) -> PlayRequirement {
         let me = self [side], them = self [side.other]
-        guard me.mana >= me.cost (of: card) else { return .blocked ("Not enough mana for \(card.name).") }
+        guard me.mana >= cost (of: card, for: side) else { return .blocked ("Not enough mana for \(card.name).") }
         if card.isCreature && me.board.count >= Match.maxBoard { return .blocked ("Your board is full.") }
 
-        // Poseidon shields his whole side from enemy spells.
-        let spellTargets = them.has ("Poseidon") ? [] : them.board.map (\.id)
+        let spellTargets = open (toSpellsOn: side.other).map (\.id)
+        let protected = PlayRequirement.blocked (them.has ("Poseidon") ? "Poseidon protects the enemy creatures." : "The Nemean Lion can't be affected by spells.")
 
         switch card.name {
-        case "Prometheus's Fire", "Shield of Sparta":
+        case "Prometheus's Fire", "Shield of Sparta", "River Styx":
             return me.board.isEmpty ? .blocked ("You have no creatures to target.") : .friendlyCreature
-        case "Curse of Circe", "Sisyphus's Burden":
+        case "Curse of Circe", "Sisyphus's Burden", "Whirlpool":
             if them.board.isEmpty { return .blocked ("There are no enemy creatures.") }
-            if spellTargets.isEmpty { return .blocked ("Poseidon protects the enemy creatures.") }
+            if spellTargets.isEmpty { return protected }
             return .enemyCreature (spellTargets)
         case "Lightning Bolt":
             return .enemyAny (spellTargets)
         case "Poseidon's Tide":
             if them.board.isEmpty { return .blocked ("There are no enemy creatures.") }
-            return spellTargets.isEmpty ? .blocked ("Poseidon protects the enemy creatures.") : .none
-        case "Trojan Horse":
+            return spellTargets.isEmpty ? protected : .none
+        case "Heracles's Leash":
+            if me.board.count >= Match.maxBoard { return .blocked ("Your board is full.") }
+            let tame = them.board.indices.filter { attack (side.other, at: $0) <= 2 }.map { them.board [$0].id }.filter (spellTargets.contains)
+            return tame.isEmpty ? .blocked ("No enemy creature has 2 or less attack.") : .enemyCreature (tame)
+        case "River Alpheus":
+            return me.board.isEmpty && spellTargets.isEmpty ? .blocked ("There are no creatures to return.") : .none
+        case "Artemis", "Thanatos", "Siren":
+            return them.board.isEmpty ? .none : .enemyCreature (them.board.map (\.id))
+        case "Orpheus":
+            let small = me.discard.filter { $0.isCreature && $0.manaCost <= 3 }
+            return small.isEmpty ? .none : .pick (small)
+        case "Trojan Horse", "Hydra's Lair":
             return me.board.count >= Match.maxBoard ? .blocked ("Your board is full.") : .none
         case "Necromancy":
             if me.board.count >= Match.maxBoard { return .blocked ("Your board is full.") }
@@ -214,7 +249,7 @@ nonisolated struct Match: Codable, Equatable {
               attacker.canAttack else { return [] }
         let enemies = self [side.other].board
         if enemies.isEmpty { return [.hero] }
-        let taunts = enemies.filter { $0.name == "Minotaur" }
+        let taunts = attacker.name == "Griffin" ? [] : enemies.filter { ["Minotaur", "Hector"].contains ($0.name) }
         return (taunts.isEmpty ? enemies : taunts).map { .creature ($0.id) }
     }
 
@@ -274,6 +309,16 @@ nonisolated struct Match: Codable, Equatable {
     // MARK: Turns
 
     private mutating func endTurn () {
+        // Before wounds heal, so Charybdis can finish off what was hurt this turn.
+        for _ in self [active].board.filter ({ $0.name == "Charybdis" }) {
+            for i in self [active.other].board.indices { damage (active.other, i, by: 1) }
+        }
+        removeDead ()
+        for smith in self [active].board where smith.name == "Hephaestus" {
+            guard let i = self [active].board.indices.filter ({ self [active].board [$0].id != smith.id }).randomElement () else { continue }
+            self [active].board [i].healthBonus += 1
+            logGrowth (active, i)
+        }
         for side in [active, active.other] {
             for i in self [side].board.indices {
                 self [side].board [i].damage = 0
@@ -300,6 +345,15 @@ nonisolated struct Match: Codable, Equatable {
         }
         events.append (GameEvent (kind: .turnStarted, side: active, amount: self [active].mana))
         draw (1, for: active)
+        for i in self [active].board.indices where self [active].board [i].name == "Cretan Bull" {
+            self [active].board [i].attackBonus += 1
+            logGrowth (active, i)
+        }
+        if self [active].has ("Persephone"), let card = self [active].discard.filter (\.isCreature).randomElement () {
+            self [active].discard.removeAll { $0.id == card.id }
+            addToHand (card, side: active)
+            events.append (GameEvent (kind: .returned, side: active, card: card.name, cardID: card.id))
+        }
         if self [active].has ("Apollo") { heal (2, side: active, source: "Apollo") }
     }
 
@@ -356,13 +410,13 @@ nonisolated struct Match: Codable, Equatable {
             if picked == nil { return false }
         }
 
-        self [me].mana -= self [me].cost (of: card)
+        self [me].mana -= cost (of: card, for: me)
         self [me].hand.remove (at: handIndex)
         events.append (GameEvent (kind: .played, side: me, card: card.name, cardID: card.id))
 
         if card.isCreature {
             var creature = card.fresh ()
-            creature.canAttack = card.name == "Perseus"
+            creature.canAttack = charges (card, side: me)
             self [me].board.append (creature)
         }
 
@@ -388,13 +442,71 @@ nonisolated struct Match: Codable, Equatable {
                 self [me].discard += top.filter { $0.id != picked.id }
             }
 
+        case "Hermes", "Ceryneian Hind":
+            draw (1, for: me)
+        case "Artemis":
+            if let t = targetIndex { damage (them, t, by: 3); removeDead () }
+        case "Dionysus":
+            if let t = self [them].board.indices.randomElement () {
+                let guest = self [them].board.remove (at: t), home = guest.owner ?? them
+                if !guest.isToken {
+                    self [home].deck.insert (guest.fresh (), at: Int.random (in: 0...self [home].deck.count))
+                }
+                events.append (GameEvent (kind: .banished, side: them, card: guest.name, cardID: guest.id))
+            }
+        case "Hera":
+            for i in self [me].board.indices where self [me].board [i].type == .god && self [me].board [i].id != card.id {
+                self [me].board [i].healthBonus += 2
+                logGrowth (me, i)
+            }
+        case "Orpheus":
+            if let picked {
+                self [me].discard.removeAll { $0.id == picked.id }
+                addToHand (picked, side: me)
+                events.append (GameEvent (kind: .returned, side: me, card: picked.name, cardID: picked.id))
+            }
+        case "Jason":
+            draw (min (2, self [me].board.filter { $0.type == .hero && $0.id != card.id }.count), for: me)
+        case "Chimera":
+            if let t = self [them].board.indices.randomElement () { damage (them, t, by: 2); removeDead () }
+        case "Thanatos":
+            if let t = targetIndex {
+                self [them].board [t].damage = self [them].board [t].maxHealth
+                removeDead ()
+            }
+        case "Siren":
+            if let t = targetIndex { burden (them, t) }
+        case "Stymphalian Birds":
+            summon (1, Card.bird, side: me)
+
         // Spells
         case "Lightning Bolt":
-            if let t = targetIndex { damage (them, t, by: 3); removeDead () }
-            else { damageHero (them, by: 3) }
+            if let t = targetIndex { damage (them, t, by: 3 + spellPower); removeDead () }
+            else { damageHero (them, by: 3 + spellPower) }
         case "Poseidon's Tide":
-            for i in self [them].board.indices { damage (them, i, by: 2) }
+            let hit = Set (open (toSpellsOn: them).map (\.id))
+            for i in self [them].board.indices where hit.contains (self [them].board [i].id) { damage (them, i, by: 2 + spellPower) }
             removeDead ()
+        case "River Styx":
+            self [me].board [targetIndex!].isDipped = true
+            events.append (GameEvent (kind: .dipped, side: me, card: self [me].board [targetIndex!].name, cardID: self [me].board [targetIndex!].id))
+        case "Whirlpool":
+            sendHome (them, self [them].board [targetIndex!].id)
+        case "River Alpheus":
+            for creature in open (toSpellsOn: them) { sendHome (them, creature.id) }
+            for creature in self [me].board { sendHome (me, creature.id) }
+        case "Hydra's Lair":
+            summon (2, Card.hydraHead, side: me)
+        case "Golden Apple":
+            heal (3, side: me, source: card.name)
+            draw (1, for: me)
+        case "Heracles's Leash":
+            var prize = self [them].board.remove (at: targetIndex!)
+            let home = prize.owner ?? them
+            prize.owner = home == me ? nil : home
+            prize.canAttack = false
+            self [me].board.append (prize)
+            events.append (GameEvent (kind: .stolen, side: me, card: prize.name, cardID: prize.id))
         case "Trojan Horse":
             summon (3, Card.soldier, side: me)
         case "Oracle's Vision":
@@ -412,17 +524,15 @@ nonisolated struct Match: Codable, Equatable {
             var pig = Card.pig ()
             pig.isBurdened = victim.isBurdened
             self [them].board [targetIndex!] = pig
-            if !victim.isToken { self [them].discard.append (victim.fresh ()) }
+            if !victim.isToken { self [victim.owner ?? them].discard.append (victim.fresh ()) }
             events.append (GameEvent (kind: .transformed, side: them, card: victim.name, cardID: pig.id))
         case "Sisyphus's Burden":
-            self [them].board [targetIndex!].isBurdened = true
-            let victim = self [them].board [targetIndex!]
-            events.append (GameEvent (kind: .burdened, side: them, card: victim.name, cardID: victim.id))
+            burden (them, targetIndex!)
         case "Necromancy":
             if let picked {
                 self [me].discard.removeAll { $0.id == picked.id }
                 var revived = picked.fresh ()
-                revived.canAttack = revived.name == "Perseus"
+                revived.canAttack = charges (revived, side: me)
                 self [me].board.append (revived)
                 events.append (GameEvent (kind: .revived, side: me, card: revived.name, cardID: revived.id))
             }
@@ -432,6 +542,28 @@ nonisolated struct Match: Codable, Equatable {
 
         if !card.isCreature { self [me].discard.append (card.fresh ()) }
         return true
+    }
+
+    /// Triton makes damage spells stronger.
+    private var spellPower: Int { self [active].board.filter { $0.name == "Triton" }.count }
+
+    private mutating func burden (_ side: Side, _ index: Int) {
+        self [side].board [index].isBurdened = true
+        let victim = self [side].board [index]
+        events.append (GameEvent (kind: .burdened, side: side, card: victim.name, cardID: victim.id))
+    }
+
+    /// Returns a creature to its owner's hand. Tokens vanish.
+    private mutating func sendHome (_ side: Side, _ id: String) {
+        guard let i = self [side].board.firstIndex (where: { $0.id == id }) else { return }
+        let card = self [side].board.remove (at: i), home = card.owner ?? side
+        events.append (GameEvent (kind: .returned, side: home, card: card.name, cardID: card.id))
+        if !card.isToken { addToHand (card.fresh (), side: home) }
+    }
+
+    private mutating func logGrowth (_ side: Side, _ index: Int) {
+        let creature = self [side].board [index]
+        events.append (GameEvent (kind: .grew, side: side, card: creature.name, cardID: creature.id))
     }
 
     private mutating func logBuff (_ card: Card, _ index: Int) {
@@ -461,12 +593,16 @@ nonisolated struct Match: Codable, Equatable {
         self [me].board [a].canAttack = false
 
         // Achilles deals double. The double damage he takes is handled in `damage`.
-        let power = self [me].attack (at: a) * (attacker.name == "Achilles" ? 2 : 1)
+        // Theseus deals double to monsters.
+        func strength (_ side: Side, _ index: Int, against foe: Card?) -> Int {
+            let name = self [side].board [index].name
+            return attack (side, at: index) * (name == "Achilles" || (name == "Theseus" && foe?.type == .monster) ? 2 : 1)
+        }
 
         guard case .creature (let defenderID) = target,
               let d = self [them].board.firstIndex (where: { $0.id == defenderID }) else {
             events.append (GameEvent (kind: .attacked, side: me, card: attacker.name, cardID: attacker.id))
-            damageHero (them, by: power)
+            damageHero (them, by: strength (me, a, against: nil))
             return true
         }
 
@@ -474,7 +610,7 @@ nonisolated struct Match: Codable, Equatable {
         events.append (GameEvent (kind: .attacked, side: me, card: attacker.name, cardID: attacker.id,
                                   other: defender.name, otherID: defender.id))
 
-        let counter = self [them].attack (at: d) * (defender.name == "Achilles" ? 2 : 1)
+        let power = strength (me, a, against: defender), counter = strength (them, d, against: attacker)
         // A raised Divine Shield cancels the whole exchange when Athena defends.
         let exchangeCancelled = defender.isShielded
 
@@ -484,6 +620,12 @@ nonisolated struct Match: Codable, Equatable {
         } else if !exchangeCancelled {
             damage (me, a, by: counter, inCombat: true)
         }
+        if attacker.name == "Scylla" {
+            for i in self [them].board.indices where i != d { damage (them, i, by: 1) }
+        }
+        func dies (_ card: Card) -> Bool { card.currentHealth <= 0 && !card.isDipped }
+        if attacker.name == "Mares of Diomedes" && dies (self [them].board [d]) { heal (2, side: me, source: attacker.name) }
+        if defender.name == "Mares of Diomedes" && dies (self [me].board [a]) { heal (2, side: them, source: defender.name) }
         removeDead ()
         return true
     }
@@ -515,6 +657,13 @@ nonisolated struct Match: Codable, Equatable {
 
     /// Removes dead creatures from both boards at once, then fires death effects.
     private mutating func removeDead () {
+        for side in [active, active.other] {
+            for i in self [side].board.indices where self [side].board [i].currentHealth <= 0 && self [side].board [i].isDipped {
+                self [side].board [i].isDipped = false
+                self [side].board [i].damage = self [side].board [i].maxHealth - 1
+                events.append (GameEvent (kind: .saved, side: side, card: self [side].board [i].name, cardID: self [side].board [i].id))
+            }
+        }
         let dead = [active, active.other].map { side in
             (side: side, cards: self [side].board.filter { $0.currentHealth <= 0 })
         }
@@ -522,13 +671,27 @@ nonisolated struct Match: Codable, Equatable {
             self [side].board.removeAll { $0.currentHealth <= 0 }
             for card in cards {
                 events.append (GameEvent (kind: .died, side: side, card: card.name, cardID: card.id))
-                if !card.isToken { self [side].discard.append (card.fresh ()) }
+                if !card.isToken { self [card.owner ?? side].discard.append (card.fresh ()) }
             }
         }
         for (side, cards) in dead where !cards.isEmpty {
             // Hades has to survive the exchange to collect.
             if self [side.other].has ("Hades") { heal (cards.count * 2, side: side.other, source: "Hades") }
-            for card in cards where card.name == "Hydra" { summon (2, Card.hydraHead, side: side) }
+            for i in self [side].board.indices {
+                switch self [side].board [i].name {
+                case "Charon": heal (cards.count, side: side, source: "Charon")
+                case "Fury":   self [side].board [i].attackBonus += cards.count; logGrowth (side, i)
+                default:       break
+                }
+            }
+            for card in cards {
+                switch card.name {
+                case "Hydra":  summon (2, Card.hydraHead, side: side)
+                case "Geryon": if (card.attack ?? 0) > 2 { summon (1, { Card.geryon ((card.attack ?? 0) - 1) }, side: side) }
+                case "Shade":  draw (1, for: side)
+                default:       break
+                }
+            }
         }
     }
 

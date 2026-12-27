@@ -1,0 +1,282 @@
+import Foundation
+
+// What a player has earned, and the rules for earning it. No UI, storage or networking.
+
+// MARK: - XP
+
+nonisolated enum XP {
+    static let maxLevel = 40
+    /// After the last level, every so many XP adds a laurel.
+    static let laurel = 500
+
+    /// XP needed to go from `level` to the next one.
+    static func needed (from level: Int) -> Int { 80 + 8 * level }
+
+    /// Total XP at which `level` is reached.
+    static func total (for level: Int) -> Int { (1..<max (1, level)).reduce (0) { $0 + needed (from: $1) } }
+
+    static func level (for xp: Int) -> Int {
+        var level = 1, left = xp
+        while level < maxLevel && left >= needed (from: level) { left -= needed (from: level); level += 1 }
+        return level
+    }
+
+    enum Opponent { case mortal, hero, god, online }
+
+    /// XP for a finished match, before boosters.
+    /// - Parameters:
+    ///   - forfeited: someone quit. Losing that way gives nothing, and winning that way
+    ///     only counts after four turns, so nobody can farm it.
+    static func reward (won: Bool, against opponent: Opponent, turns: Int, forfeited: Bool) -> Int {
+        if forfeited && (!won || turns < 4) { return 0 }
+        switch opponent {
+        case .mortal: return won ? 40 : 25
+        case .hero:   return won ? 60 : 25
+        case .god:    return won ? 90 : 25
+        case .online: return won ? 100 : 40
+        }
+    }
+}
+
+// MARK: - Looks
+
+/// Something that changes how the game looks and nothing else.
+nonisolated struct Look: Identifiable, Equatable {
+    enum Kind: String, CaseIterable, Codable { case back, board, frame }
+    let id: String
+    let kind: Kind
+    let name: String
+    /// How to get it, for the ones a player doesn't have.
+    let source: String
+
+    static let all: [Look] = [
+        Look (id: "back_classic",   kind: .back,  name: "Classic",         source: ""),
+        Look (id: "back_laurel",    kind: .back,  name: "Laurel",          source: "Reach level 10"),
+        Look (id: "board_bg",       kind: .board, name: "Temple at Dusk",  source: ""),
+        Look (id: "board_marble",   kind: .board, name: "Marble Hall",     source: "Reach level 20"),
+        Look (id: "board_summit",   kind: .board, name: "Summit",          source: "Reach level 40"),
+        Look (id: "frame_classic",  kind: .frame, name: "Classic",         source: ""),
+        Look (id: "frame_heroic",   kind: .frame, name: "Heroic Gold",     source: "Reach level 30"),
+    ]
+    static func named (_ id: String) -> Look? { all.first { $0.id == id } }
+    /// What everyone starts with, and falls back to.
+    static func standard (_ kind: Kind) -> Look { all.first { $0.kind == kind }! }
+}
+
+// MARK: - Rewards
+
+nonisolated enum Reward: Equatable {
+    case card (String)
+    case look (String)
+    case title (String)
+
+    /// What reaching `level` gives. Every fifth level also gives a booster.
+    static func at (_ level: Int) -> Reward? { byLevel [level] }
+    static func givesBooster (_ level: Int) -> Bool { level % 5 == 0 && level > 0 }
+
+    private static let extras: [Int: Reward] = [
+        5: .title ("Initiate"), 10: .look ("back_laurel"), 15: .title ("Spartan"), 20: .look ("board_marble"), 25: .title ("Argonaut"),
+        30: .look ("frame_heroic"), 33: .title ("Demigod"), 35: .title ("Titan"), 40: .look ("board_summit"),
+    ]
+    /// Cheap, simple cards first, and something special every few levels.
+    private static let cards = [
+        "Centaur", "Atalanta", "Hermes",
+        "Hector", "Shade", "Siren", "Artemis",
+        "Pegasus", "Theseus", "Ajax", "Chimera",
+        "Griffin", "Whirlpool", "Hera", "Charon",
+        "Triton", "Orpheus", "Dionysus", "Sphinx",
+        "River Styx", "Cetus", "Fury", "Aphrodite",
+        "Jason", "Scylla",
+        "Persephone", "Echidna", "Hephaestus", "Charybdis", "Thanatos",
+    ]
+    private static let byLevel: [Int: Reward] = {
+        var rewards = extras, next = cards.makeIterator ()
+        for level in 2...XP.maxLevel where rewards [level] == nil { rewards [level] = next.next ().map (Reward.card) }
+        return rewards
+    }()
+}
+
+/// What a finished match gave.
+nonisolated struct Gain: Equatable {
+    var xp: Int
+    var isDoubled: Bool
+    var from: Int
+    var to: Int
+    var laurels: Int
+
+    private var levels: [Int] { to > from ? Array (from + 1...to) : [] }
+    var rewards: [Reward] { levels.compactMap (Reward.at) }
+    var boosters: Int { levels.filter (Reward.givesBooster).count }
+}
+
+// MARK: - Deck
+
+nonisolated struct Deck: Codable, Hashable, Identifiable {
+    static let size = 28, maxGods = 6, slots = 5
+
+    var id: Int
+    var name: String
+    var cards: [String]
+    /// When it was last changed. The newer copy wins when devices disagree.
+    var edited = Date.distantPast
+
+    static let starter = Deck (id: 0, name: "Starter", cards: Card.starterCards.map (\.name))
+
+    static func gods (in cards: [String]) -> Int { cards.filter { Card.named ($0)?.type == .god }.count }
+
+    /// Why this deck can't be played, or `nil` if it can.
+    func problem (owned: Set<String>) -> String? {
+        if cards.count != Set (cards).count || !Set (cards).isSubset (of: owned) { return "It has cards you don't own." }
+        if Deck.gods (in: cards) > Deck.maxGods { return "At most \(Deck.maxGods) gods." }
+        if cards.count < Deck.size { return "Add \(Deck.size - cards.count) more." }
+        return cards.count > Deck.size ? "Remove \(cards.count - Deck.size)." : nil
+    }
+
+    /// Fills the empty places with random owned cards, keeping the mana curve sensible.
+    mutating func fill (from owned: Set<String>) {
+        var pool = Card.allCards.filter { owned.contains ($0.name) && !cards.contains ($0.name) }.shuffled ()
+        while cards.count < Deck.size, !pool.isEmpty {
+            let costs = cards.compactMap { Card.named ($0)?.manaCost }
+            // Aim for 9 cards up to 2 mana, 14 from 3 to 5, and 5 above.
+            func room (_ cost: Int) -> Bool {
+                cost <= 2 ? costs.filter { $0 <= 2 }.count < 9 : (cost <= 5 ? costs.filter { (3...5).contains ($0) }.count < 14 : costs.filter { $0 > 5 }.count < 5)
+            }
+            let full = Deck.gods (in: cards) >= Deck.maxGods
+            pool.removeAll { full && $0.type == .god }
+            guard let i = pool.firstIndex (where: { room ($0.manaCost) }) ?? pool.indices.first else { return }
+            cards.append (pool.remove (at: i).name)
+        }
+    }
+
+    /// The cards, shuffled and ready to play. Anything invalid becomes the starter deck,
+    /// so a bad deck from another device can't break a match.
+    static func deal (_ names: [String]) -> [Card] {
+        let deck = Deck (id: 0, name: "", cards: names)
+        guard deck.problem (owned: Set (Card.allCards.map (\.name))) == nil else { return Card.newDeck () }
+        return Card.newDeck (names.compactMap (Card.named))
+    }
+
+    /// An opponent's deck. The Mortal always uses the starter deck. The others also use
+    /// cards the player will earn soon, as a preview.
+    static func opponent (_ difficulty: Difficulty, playerLevel: Int) -> [String] {
+        guard difficulty != .mortal else { return starter.cards }
+        let pool = Set (starter.cards + (2...(playerLevel + 5)).compactMap { if case .card (let name)? = Reward.at ($0) { return name }; return nil })
+        var deck = Deck (id: 0, name: "", cards: [])
+        deck.fill (from: pool)
+        return deck.cards
+    }
+}
+
+// MARK: - Profile
+
+/// Everything saved about a player. Two copies from different devices can always be
+/// merged without losing anything.
+nonisolated struct Profile: Codable, Equatable {
+
+    /// Numbers that only go up. Each device counts its own part, so matches played on two
+    /// devices add up instead of overwriting each other.
+    enum Counter: String, Codable { case xp, wins, losses, boostersUsed, boostedWins }
+
+    static let winsPerBooster = 5
+
+    private var counts: [String: [String: Int]] = [:]
+    private(set) var bestStreak = 0
+    /// Cards given by anything other than levels.
+    private(set) var extraCards: Set<String> = []
+    private(set) var extraLooks: Set<String> = []
+    private(set) var decks: [Deck] = []
+
+    init () {}
+
+    /// Missing parts are fine, so a later version can add some and still read this one's data.
+    init (from decoder: Decoder) throws {
+        let c = try decoder.container (keyedBy: CodingKeys.self)
+        counts = try c.decodeIfPresent ([String: [String: Int]].self, forKey: .counts) ?? [:]
+        bestStreak = try c.decodeIfPresent (Int.self, forKey: .bestStreak) ?? 0
+        extraCards = try c.decodeIfPresent (Set<String>.self, forKey: .extraCards) ?? []
+        extraLooks = try c.decodeIfPresent (Set<String>.self, forKey: .extraLooks) ?? []
+        decks = try c.decodeIfPresent ([Deck].self, forKey: .decks) ?? []
+    }
+
+    // MARK: Counting
+
+    subscript (counter: Counter) -> Int { (counts [counter.rawValue] ?? [:]).values.reduce (0, +) }
+
+    mutating func add (_ amount: Int, to counter: Counter, device: String) {
+        counts [counter.rawValue, default: [:]] [device, default: 0] += max (0, amount)
+    }
+
+    mutating func reach (streak: Int) { bestStreak = max (bestStreak, streak) }
+
+    func merged (with other: Profile) -> Profile {
+        var all = self
+        all.counts.merge (other.counts) { $0.merging ($1, uniquingKeysWith: max) }
+        all.bestStreak = max (bestStreak, other.bestStreak)
+        all.extraCards.formUnion (other.extraCards)
+        all.extraLooks.formUnion (other.extraLooks)
+        for deck in other.decks { all.save (deck) }
+        return all
+    }
+
+    // MARK: Levels
+
+    var xp: Int { self [.xp] }
+    var level: Int { XP.level (for: xp) }
+    var laurels: Int { max (0, xp - XP.total (for: XP.maxLevel)) / XP.laurel }
+
+    /// XP into the current level, and the size of it.
+    var step: (done: Int, of: Int) {
+        let past = xp - XP.total (for: level)
+        return level < XP.maxLevel ? (past, XP.needed (from: level)) : (past % XP.laurel, XP.laurel)
+    }
+
+    private var rewards: [Reward] { level < 2 ? [] : (2...level).compactMap (Reward.at) }
+
+    /// The most recent title earned.
+    var title: String { rewards.reversed ().lazy.compactMap { if case .title (let name) = $0 { return name }; return nil }.first ?? "Mortal" }
+
+    var ownedCards: Set<String> {
+        extraCards.union (Card.starterCards.map (\.name)).union (rewards.compactMap { if case .card (let name) = $0 { return name }; return nil })
+    }
+
+    func owns (_ look: Look) -> Bool {
+        look.source.isEmpty || extraLooks.contains (look.id) || rewards.contains (.look (look.id))
+    }
+
+    // MARK: Boosters
+
+    var boosters: Int { max (0, (level < 2 ? 0 : (2...level).filter (Reward.givesBooster).count) - self [.boostersUsed]) }
+    /// Wins left that give extra XP.
+    var boostedWinsLeft: Int { max (0, self [.boostersUsed] * Profile.winsPerBooster - self [.boostedWins]) }
+
+    mutating func useBooster (device: String) -> Bool {
+        guard boosters > 0, boostedWinsLeft == 0 else { return false }
+        add (1, to: .boostersUsed, device: device)
+        return true
+    }
+
+    /// Records a finished match and returns the XP it gave.
+    mutating func finish (won: Bool, xp base: Int, device: String) -> Int {
+        add (1, to: won ? .wins : .losses, device: device)
+        var gained = base
+        if won && base > 0 && boostedWinsLeft > 0 {
+            add (1, to: .boostedWins, device: device)
+            gained *= 2
+        }
+        add (gained, to: .xp, device: device)
+        return gained
+    }
+
+    // MARK: Decks
+
+    /// Adds or replaces a deck. An older copy never replaces a newer one.
+    mutating func save (_ deck: Deck) {
+        guard let i = decks.firstIndex (where: { $0.id == deck.id }) else {
+            decks = (decks + [deck]).sorted { $0.id < $1.id }
+            return
+        }
+        // Ties are settled the same way on every device.
+        let old = decks [i]
+        if (deck.edited, deck.name, deck.cards.joined ()) > (old.edited, old.name, old.cards.joined ()) { decks [i] = deck }
+    }
+}

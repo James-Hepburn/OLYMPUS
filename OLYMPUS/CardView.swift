@@ -14,6 +14,8 @@ struct CardView: View {
     /// The cost to show, if it differs from the printed one (Medea).
     var cost: Int?
 
+    @Environment(\.cardFrame) private var frame
+
     private var height: CGFloat { width * 1.5 }
     private var typeColor: Color { Color (hex: card.type.borderColors [0]) }
     private var shownCost: Int { cost ?? card.manaCost }
@@ -64,6 +66,7 @@ struct CardView: View {
                 .strokeBorder (LinearGradient (colors: card.type.borderColors.map { Color (hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing),
                                lineWidth: width * 0.022)
         }
+        .overlay { if frame == "frame_heroic" { HeroicFrame (width: width) } }
         .overlay { if isSelected { RoundedRectangle (cornerRadius: width * 0.08).strokeBorder (.white, lineWidth: 3) } }
         .overlay { if isDimmed { RoundedRectangle (cornerRadius: width * 0.08).fill (.black.opacity (0.35)) } }
         .shadow (color: isSelected ? .white.opacity (0.8) : (isGlowing ? .green : .black.opacity (0.5)), radius: isSelected || isGlowing ? 6 : 4)
@@ -77,7 +80,7 @@ struct CardView: View {
     private var costGem: some View {
         Text ("\(shownCost)")
             .font (.system (size: width * 0.14, weight: .black, design: .rounded))
-            .foregroundStyle (shownCost < card.manaCost ? .green : .white)
+            .foregroundStyle (shownCost < card.manaCost ? .green : (shownCost > card.manaCost ? .orange : .white))
             .frame (width: width * 0.22, height: width * 0.22)
             .background (Color (hex: "1a5fc4"), in: Circle ())
             .overlay { Circle ().strokeBorder (.white.opacity (0.7), lineWidth: 1) }
@@ -95,6 +98,23 @@ struct CardView: View {
     private var label: String {
         let stats = card.isCreature ? " \(card.attack ?? 0) attack, \(card.maxHealth) health." : ""
         return "\(card.name). \(card.type.label). Costs \(shownCost).\(stats) \(card.description)"
+    }
+}
+
+/// The gold border from level 30, with a stud in each corner.
+private struct HeroicFrame: View {
+    let width: CGFloat
+
+    var body: some View {
+        let gold = LinearGradient (colors: [Color (hex: "FFF3B8"), Color (hex: "E09A20"), Color (hex: "FFE58A"), Color (hex: "A8650F")], startPoint: .topLeading, endPoint: .bottomTrailing)
+        RoundedRectangle (cornerRadius: width * 0.08).strokeBorder (gold, lineWidth: width * 0.035)
+            .overlay {
+                ForEach ([Alignment.topTrailing, .bottomLeading, .bottomTrailing, .topLeading].indices, id: \.self) { i in
+                    Rectangle ().fill (gold).frame (width: width * 0.075, height: width * 0.075).rotationEffect (.degrees (45))
+                        .frame (maxWidth: .infinity, maxHeight: .infinity, alignment: [.topTrailing, .bottomLeading, .bottomTrailing, .topLeading] [i])
+                }
+                .padding (width * 0.012)
+            }
     }
 }
 

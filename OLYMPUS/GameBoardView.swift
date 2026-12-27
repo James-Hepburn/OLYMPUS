@@ -20,7 +20,7 @@ struct GameBoardView: View {
 
     var body: some View {
         ZStack {
-            Backdrop (name: "board_bg")
+            Backdrop (name: Player.shared.look (.board).id)
 
             VStack (spacing: 6) {
                 HeroBar (session: session, side: session.mySide.other)
@@ -135,9 +135,13 @@ struct HeroBar: View {
                 }
                 Spacer (minLength: 4)
                 manaRow
-                Label ("\(player.hand.count)", systemImage: "rectangle.portrait.on.rectangle.portrait.fill")
-                    .font (.system (size: 13, weight: .bold))
-                    .foregroundStyle (.white.opacity (0.7))
+                HStack (spacing: 4) {
+                    Image (back).interpolation (.none).resizable ().frame (width: 20, height: 30)
+                        .clipShape (RoundedRectangle (cornerRadius: 2))
+                    Text ("\(player.hand.count)")
+                }
+                    .font (.system (size: 14, weight: .bold))
+                    .foregroundStyle (.white.opacity (0.85))
                     .fixedSize ()
             }
             .padding (.horizontal, 12)
@@ -157,6 +161,13 @@ struct HeroBar: View {
         .accessibilityLabel ("\(isMine ? "You" : opponentName). Health \(player.health). Mana \(player.mana) of \(player.maxMana). \(player.hand.count) cards in hand.")
         .accessibilityHint (isTarget ? "Attacks the enemy hero" : "")
         .accessibilityAddTraits (isTarget ? .isButton : [])
+    }
+
+    /// The card back shown next to the number of cards in hand.
+    private var back: String {
+        if isMine { return Player.shared.look (.back).id }
+        if case .online (let manager) = session.mode { return manager.opponentBack }
+        return Look.standard (.back).id
     }
 
     private var opponentName: String {
@@ -212,7 +223,7 @@ struct BoardRow: View {
             let width = min (isLarge ? 170 : 112, (geo.size.width - 20 - (count - 1) * 6) / count, geo.size.height - 30)
             HStack (spacing: 6) {
                 ForEach (Array (player.board.enumerated ()), id: \.element.id) { i, card in
-                    CreatureTile (card: card, attack: player.attack (at: i), width: max (width, 30),
+                    CreatureTile (card: card, attack: session.match.attack (side, at: i), width: max (width, 30),
                                   state: state (of: card), hit: session.hits [card.id],
                                   shieldHit: session.shieldHits.contains (card.id))
                         .offset (y: session.lungingID == card.id ? (side == session.mySide ? -34 : 34) : 0)
@@ -229,7 +240,8 @@ struct BoardRow: View {
                 if player.board.isEmpty {
                     Text (side == session.mySide ? "Your creatures will stand here" : "No creatures. The hero is exposed!")
                         .font (.footnote)
-                        .foregroundStyle (.white.opacity (0.45))
+                        .foregroundStyle (.white.opacity (0.7))
+                        .shadow (color: .black, radius: 3)
                 }
             }
         }
@@ -453,7 +465,7 @@ struct HandView: View {
                     let playable = session.isPlayable (card)
                     let selected = session.selectedCardID == card.id
                     CardView (card: card, width: cardWidth, isSelected: selected, isDimmed: session.canAct && !playable,
-                              isGlowing: playable && !selected, cost: session.me.cost (of: card))
+                              isGlowing: playable && !selected, cost: session.match.cost (of: card, for: session.mySide))
                         .offset (y: selected ? -8 : 0)
                         .animation (.spring (duration: 0.2), value: selected)
                         .transition (.move (edge: .bottom).combined (with: .opacity))
@@ -542,7 +554,7 @@ struct GameOverView: View {
     @ObservedObject var session: GameSession
     let onLeave: () -> Void
     @Environment(\.requestReview) private var requestReview
-    @State private var stats = PlayerStats.current
+    @ObservedObject private var player = Player.shared
 
     private var won: Bool { session.match.winner == session.mySide }
     private var isGuided: Bool { if case .guided = session.mode { return true }; return false }
@@ -550,35 +562,44 @@ struct GameOverView: View {
     var body: some View {
         ZStack {
             Color.black.opacity (0.7).ignoresSafeArea ()
-            VStack (spacing: 18) {
-                Text (won ? "VICTORY" : "DEFEAT")
-                    .font (.system (size: 48, weight: .black, design: .serif))
-                    .foregroundStyle (won ? Color.gold : Color.life)
-                    .shadow (color: won ? .orange : .red, radius: 18)
-                    .lineLimit (1).minimumScaleFactor (0.6)
-                Text (reason).foregroundStyle (.white.opacity (0.8)).multilineTextAlignment (.center)
-                if !isGuided {
-                    HStack (spacing: 26) {
-                        stat ("Wins", stats.wins)
-                        stat ("Streak", stats.streak)
-                        stat ("Best", stats.bestStreak)
-                    }
-                }
-                if isGuided {
-                    Button ("Fight for Real") { session.playForReal () }.buttonStyle (OlympusButtonStyle (prominent: true))
-                } else if !session.isOnline {
-                    Button ("Play Again") { session.restart () }.buttonStyle (OlympusButtonStyle (prominent: true))
-                }
-                Button ("Main Menu", action: onLeave).buttonStyle (OlympusButtonStyle ())
+            // Scrolls only if a small screen can't fit the rewards.
+            ViewThatFits (in: .vertical) {
+                panel
+                ScrollView { panel }
             }
-            .olympusPanel ()
         }
         .task {
             // Ask for a rating at a happy moment. iOS limits how often this appears.
-            guard won, stats.wins == 3 || stats.wins == 15 else { return }
+            guard won, [3, 15].contains (player.profile [.wins]) else { return }
             try? await Task.sleep (for: .seconds (1.5))
             if !Task.isCancelled { requestReview () }
         }
+    }
+
+    private var panel: some View {
+        VStack (spacing: 14) {
+            Text (won ? "VICTORY" : "DEFEAT")
+                .font (.system (size: 48, weight: .black, design: .serif))
+                .foregroundStyle (won ? Color.gold : Color.life)
+                .shadow (color: won ? .orange : .red, radius: 18)
+                .lineLimit (1).minimumScaleFactor (0.6)
+            Text (reason).foregroundStyle (.white.opacity (0.8)).multilineTextAlignment (.center)
+            if let gain = session.gain { GainView (gain: gain, profile: player.profile) }
+            if !isGuided {
+                HStack (spacing: 26) {
+                    stat ("Wins", player.profile [.wins])
+                    stat ("Streak", player.streak)
+                    stat ("Best", player.profile.bestStreak)
+                }
+            }
+            if isGuided {
+                Button ("Fight for Real") { session.playForReal () }.buttonStyle (OlympusButtonStyle (prominent: true))
+            } else if !session.isOnline {
+                Button ("Play Again") { session.restart () }.buttonStyle (OlympusButtonStyle (prominent: true))
+            }
+            Button ("Main Menu", action: onLeave).buttonStyle (OlympusButtonStyle ())
+        }
+        .olympusPanel ()
     }
 
     private var reason: String {

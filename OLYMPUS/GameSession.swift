@@ -49,6 +49,8 @@ final class GameSession: ObservableObject {
     private var incoming: [Match] = []
     private var worker: Task<Void, Never>?
     private var hasRecordedResult = false
+    /// What the finished match gave. `nil` for the guided one.
+    @Published private(set) var gain: Gain?
 
     var isOnline: Bool { if case .online = mode { return true }; return false }
     var me: PlayerState { match [mySide] }
@@ -81,7 +83,9 @@ final class GameSession: ObservableObject {
 
     /// Easier opponents let you go first. Against the God it's a coin toss.
     private static func newMatch (_ difficulty: Difficulty) -> Match {
-        Match (first: difficulty == .god && Bool.random () ? .two : .one)
+        let player = Player.shared
+        return Match (first: difficulty == .god && Bool.random () ? .two : .one,
+                      decks: (Deck.deal (player.deck.cards), Deck.deal (Deck.opponent (difficulty, playerLevel: player.profile.level))))
     }
 
     private func connect () {
@@ -115,6 +119,7 @@ final class GameSession: ObservableObject {
         showcase = nil; lungingID = nil; hits = [:]; shieldHits = []; heroHits = [:]
         log = []
         hasRecordedResult = false
+        gain = nil
         match = GameSession.newMatch (difficulty)
         start ()
     }
@@ -408,8 +413,23 @@ final class GameSession: ObservableObject {
         guard !hasRecordedResult else { return }
         hasRecordedResult = true
         clearSelection ()
-        if case .guided = mode {} else { PlayerStats.record (won: won) }
+        if let opponent {
+            // A match that ends with both heroes alive was forfeited.
+            let xp = XP.reward (won: won, against: opponent, turns: me.turnsTaken, forfeited: me.health > 0 && them.health > 0)
+            gain = Player.shared.finish (won: won, xp: xp)
+        }
         Feedback.shared.play (won ? .win : .lose)
+    }
+
+    /// Who the player is up against, or `nil` in the guided match.
+    private var opponent: XP.Opponent? {
+        switch mode {
+        case .guided:       return nil
+        case .online:       return .online
+        case .ai (.mortal): return .mortal
+        case .ai (.hero):   return .hero
+        case .ai (.god):    return .god
+        }
     }
 
     private func announce (_ events: [GameEvent]) {

@@ -57,7 +57,7 @@ private struct LobbyTitle: View {
 }
 
 private struct Lobby: View {
-    @StateObject private var manager = MultiplayerManager { GameCenterLink () }
+    @StateObject private var manager = MultiplayerManager (deck: Player.shared.deck.cards, back: Player.shared.look (.back).id) { GameCenterLink () }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var code = ""

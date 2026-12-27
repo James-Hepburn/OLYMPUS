@@ -86,6 +86,12 @@ nonisolated struct Card: Identifiable, Codable, Equatable {
     var isShielded: Bool = false
     /// Sisyphus's Burden: this creature sits out its owner's next turn.
     var isBurdened: Bool = false
+    /// Permanent extra attack, from the Fury's and the Cretan Bull's own abilities.
+    var attackBonus: Int = 0
+    /// River Styx: survives the next time it would die.
+    var isDipped: Bool = false
+    /// Who this creature belongs to, if the other player has taken control of it.
+    var owner: Side?
     /// Tokens (soldiers, pigs, extra heads) vanish on death instead of entering the discard pile.
     var isToken: Bool = false
 
@@ -115,6 +121,9 @@ nonisolated struct Card: Identifiable, Codable, Equatable {
         c.damage = 0
         c.healthBonus = 0
         c.fireBonus = 0
+        c.attackBonus = 0
+        c.isDipped = false
+        c.owner = nil
         c.canAttack = false
         c.isBurdened = false
         c.isShielded = name == "Athena"
@@ -136,27 +145,38 @@ nonisolated extension Card {
     static func cerberusHead () -> Card {
         Card (name: "Cerberus", type: .monster, manaCost: 4, imageName: "cerberus", description: "One of three 2/2 heads.", attack: 2, health: 2, isToken: true)
     }
+    static func bird () -> Card {
+        Card (name: "Stymphalian Birds", type: .monster, manaCost: 3, imageName: "birds", description: "One of two 2/1 birds.", attack: 2, health: 1, isToken: true)
+    }
+    /// Geryon's second and third bodies.
+    static func geryon (_ size: Int) -> Card {
+        Card (name: "Geryon", type: .monster, manaCost: 6, imageName: "geryon",
+              description: size > 2 ? "Returns once more, as a 2/2." : "His last body.", attack: size, health: size, isToken: true)
+    }
 }
 
 // MARK: - Card Collection
 nonisolated extension Card {
 
-    /// The complete, canonical set of 28 cards available in OLYMPUS.
-    ///
-    /// Both players draw from this shared pool, so balance is purely a function
-    /// of card design rather than deck-building. The distribution is:
+    /// Every card in the game.
+    static let allCards = starterCards + levelCards + labourCards
+
+    static func named (_ name: String) -> Card? { byName [name] }
+    private static let byName = Dictionary (uniqueKeysWithValues: allCards.map { ($0.name, $0) })
+
+    /// The 28 cards everyone owns from the start, which are also the starter deck:
     /// - **6 Gods** — High mana cost (5–8), powerful passive or triggered abilities.
     /// - **6 Heroes** — Mid-range cost (3–4), strong individual effects.
     /// - **6 Monsters** — Low-to-mid cost (1–4), efficient bodies with situational abilities.
     /// - **10 Spells** — Instant effects with no board presence; range from removal to healing.
     ///
     /// Decks must be built with `newDeck ()`, which gives every copy its own id.
-    static let allCards: [Card] = [
+    static let starterCards: [Card] = [
 
         // MARK: Gods (6 cards)
         // The rarest tier. High mana investment is offset by board-wide or
         // persistent effects that can swing the game when played at the right moment.
-        Card (name: "Zeus",     type: .god,     manaCost: 5, imageName: "zeus",     description: "When played, deal 2 damage to all enemy creatures.", attack: 4, health: 6),
+        Card (name: "Zeus",     type: .god,     manaCost: 6, imageName: "zeus",     description: "When played, deal 2 damage to all enemy creatures.", attack: 4, health: 6),
         Card (name: "Poseidon", type: .god,     manaCost: 6, imageName: "poseidon", description: "Enemy spells can't affect your creatures.",          attack: 3, health: 8),
         Card (name: "Ares",     type: .god,     manaCost: 7, imageName: "ares",     description: "Your other creatures have +1 attack.",                   attack: 6, health: 5),
         Card (name: "Athena",   type: .god,     manaCost: 5, imageName: "athena",   description: "Divine Shield: ignores the first hit she takes.",        attack: 3, health: 7),
@@ -168,7 +188,7 @@ nonisolated extension Card {
         // strategic timing — whether that's immediate removal, card advantage, or aggression.
         Card (name: "Achilles", type: .hero,    manaCost: 4, imageName: "achilles", description: "Deals double damage but takes double damage.",          attack: 5, health: 3),
         Card (name: "Odysseus", type: .hero,    manaCost: 3, imageName: "odysseus", description: "When played, look at the top 2 cards and pick one.",    attack: 2, health: 4),
-        Card (name: "Heracles", type: .hero,    manaCost: 4, imageName: "heracles", description: "When played, destroy an enemy with 2 or less health.",     attack: 4, health: 4),
+        Card (name: "Heracles", type: .hero,    manaCost: 5, imageName: "heracles", description: "When played, destroy an enemy with 2 or less health.",     attack: 4, health: 4),
         Card (name: "Perseus",  type: .hero,    manaCost: 3, imageName: "perseus",  description: "Can attack immediately the turn he's played.",          attack: 3, health: 3),
         Card (name: "Leonidas", type: .hero,    manaCost: 4, imageName: "leonidas", description: "Adjacent creatures take half combat damage.",                  attack: 2, health: 6),
         Card (name: "Medea",    type: .hero,    manaCost: 3, imageName: "medea",    description: "Spells you cast cost 1 less mana.",                     attack: 2, health: 3),
@@ -199,10 +219,70 @@ nonisolated extension Card {
         Card (name: "Olympian Blessing",   type: .spell, manaCost: 3, imageName: "spell_blessing",   description: "Heal your hero for 5."),
     ]
 
-    /// A shuffled deck holding one copy of every card. Each copy gets a new id so
-    /// the two players' cards can never be confused with each other.
-    static func newDeck () -> [Card] {
-        allCards.map { card in
+    /// The 30 cards earned by gaining levels.
+    static let levelCards: [Card] = [
+
+        // MARK: Olympians
+        Card (name: "Hermes",       type: .god,     manaCost: 4, imageName: "hermes",       description: "When played, draw a card.",                                   attack: 3, health: 3),
+        Card (name: "Artemis",      type: .god,     manaCost: 5, imageName: "artemis",      description: "When played, deal 3 damage to an enemy creature.",            attack: 3, health: 4),
+        Card (name: "Hephaestus",   type: .god,     manaCost: 5, imageName: "hephaestus",   description: "When your turn ends, a random other creature of yours gains +1 health.", attack: 3, health: 5),
+        Card (name: "Dionysus",     type: .god,     manaCost: 6, imageName: "dionysus",     description: "When played, shuffle a random enemy creature into its owner's deck.", attack: 3, health: 4),
+        Card (name: "Hera",         type: .god,     manaCost: 5, imageName: "hera",         description: "When played, your other gods gain +2 health.",                attack: 4, health: 6),
+        Card (name: "Aphrodite",    type: .god,     manaCost: 6, imageName: "aphrodite",    description: "Enemy creatures have -1 attack.",                             attack: 2, health: 6),
+
+        // MARK: Heroes
+        Card (name: "Atalanta",     type: .hero,    manaCost: 2, imageName: "atalanta",     description: "Can attack immediately the turn she's played.",               attack: 2, health: 2),
+        Card (name: "Theseus",      type: .hero,    manaCost: 3, imageName: "theseus",      description: "Deals double damage to monsters.",                            attack: 3, health: 3),
+        Card (name: "Orpheus",      type: .hero,    manaCost: 3, imageName: "orpheus",      description: "When played, return a creature costing 3 or less from your discard pile to your hand.", attack: 1, health: 4),
+        Card (name: "Jason",        type: .hero,    manaCost: 4, imageName: "jason",        description: "When played, draw a card for each other hero you have, up to 2.", attack: 3, health: 3),
+        Card (name: "Hector",       type: .hero,    manaCost: 4, imageName: "hector",       description: "Taunt: enemies must attack him first.",                       attack: 3, health: 5),
+        Card (name: "Ajax",         type: .hero,    manaCost: 5, imageName: "ajax",         description: "A wall of a man with no special ability.",                    attack: 3, health: 8),
+
+        // MARK: Beasts
+        Card (name: "Pegasus",      type: .monster, manaCost: 1, imageName: "pegasus",      description: "Can attack immediately the turn he's played.",                attack: 1, health: 1),
+        Card (name: "Centaur",      type: .monster, manaCost: 2, imageName: "centaur",      description: "A sturdy archer with no special ability.",                    attack: 2, health: 3),
+        Card (name: "Griffin",      type: .monster, manaCost: 3, imageName: "griffin",      description: "Ignores Taunt.",                                              attack: 4, health: 2),
+        Card (name: "Sphinx",       type: .monster, manaCost: 4, imageName: "sphinx",       description: "Enemy spells cost 1 more mana.",                              attack: 2, health: 5),
+        Card (name: "Chimera",      type: .monster, manaCost: 5, imageName: "chimera",      description: "When played, deal 2 damage to a random enemy creature.",      attack: 5, health: 4),
+        Card (name: "Echidna",      type: .monster, manaCost: 6, imageName: "echidna",      description: "Your other monsters have +1 attack.",                         attack: 3, health: 6),
+
+        // MARK: Underworld
+        Card (name: "Shade",        type: .monster, manaCost: 1, imageName: "shade",        description: "When destroyed, draw a card.",                                attack: 1, health: 1),
+        Card (name: "Charon",       type: .monster, manaCost: 3, imageName: "charon",       description: "When another creature of yours dies, heal your hero for 1.",  attack: 2, health: 4),
+        Card (name: "River Styx",   type: .spell,   manaCost: 2, imageName: "spell_styx",   description: "The next time a creature of yours would die, it survives with 1 health."),
+        Card (name: "Fury",         type: .monster, manaCost: 4, imageName: "fury",         description: "Gains +1 attack whenever another creature of yours dies.",    attack: 3, health: 4),
+        Card (name: "Persephone",   type: .god,     manaCost: 5, imageName: "persephone",   description: "At the start of your turn, a random creature returns from your discard pile to your hand.", attack: 3, health: 5),
+        Card (name: "Thanatos",     type: .god,     manaCost: 8, imageName: "thanatos",     description: "When played, destroy an enemy creature.",                     attack: 4, health: 4),
+
+        // MARK: Sea
+        Card (name: "Siren",        type: .monster, manaCost: 3, imageName: "siren",        description: "When played, an enemy creature can't attack next turn.",      attack: 2, health: 3),
+        Card (name: "Triton",       type: .hero,    manaCost: 3, imageName: "triton",       description: "Your damage spells deal 1 more.",                             attack: 2, health: 4),
+        Card (name: "Whirlpool",    type: .spell,   manaCost: 4, imageName: "spell_whirlpool", description: "Return an enemy creature to its owner's hand."),
+        Card (name: "Scylla",       type: .monster, manaCost: 5, imageName: "scylla",       description: "When she attacks, deal 1 damage to all other enemy creatures.", attack: 3, health: 5),
+        Card (name: "Charybdis",    type: .monster, manaCost: 5, imageName: "charybdis",    description: "When your turn ends, deal 1 damage to all enemy creatures.",  attack: 2, health: 7),
+        Card (name: "Cetus",        type: .monster, manaCost: 7, imageName: "cetus",        description: "The biggest beast of all. No special ability.",               attack: 7, health: 7),
+    ]
+
+    /// The rewards for the Twelve Labours, in order.
+    static let labourCards: [Card] = [
+        Card (name: "Nemean Lion",       type: .monster, manaCost: 4, imageName: "nemean_lion", description: "Enemy spells can't affect him.",                       attack: 4, health: 4),
+        Card (name: "Hydra's Lair",      type: .spell,   manaCost: 2, imageName: "spell_lair",  description: "Summon two 2/1 Hydra Heads."),
+        Card (name: "Ceryneian Hind",    type: .monster, manaCost: 2, imageName: "hind",        description: "When played, draw a card.",                            attack: 1, health: 3),
+        Card (name: "Erymanthian Boar",  type: .monster, manaCost: 3, imageName: "boar",        description: "Hits hard, dies easily.",                              attack: 5, health: 2),
+        Card (name: "River Alpheus",     type: .spell,   manaCost: 6, imageName: "spell_alpheus", description: "Return every creature to its owner's hand."),
+        Card (name: "Stymphalian Birds", type: .monster, manaCost: 3, imageName: "birds",       description: "Arrives as two separate 2/1 birds.",                   attack: 2, health: 1),
+        Card (name: "Cretan Bull",       type: .monster, manaCost: 5, imageName: "bull",        description: "At the start of your turn, gains +1 attack.",          attack: 3, health: 5),
+        Card (name: "Mares of Diomedes", type: .monster, manaCost: 4, imageName: "mares",       description: "When they destroy a creature in a fight, heal your hero for 2.", attack: 3, health: 4),
+        Card (name: "Hippolyta",         type: .hero,    manaCost: 4, imageName: "hippolyta",   description: "Your other heroes can attack the turn they're played.", attack: 3, health: 3),
+        Card (name: "Geryon",            type: .monster, manaCost: 6, imageName: "geryon",      description: "When destroyed, returns as a 3/3, then as a 2/2.",     attack: 4, health: 4),
+        Card (name: "Golden Apple",      type: .spell,   manaCost: 2, imageName: "spell_apple", description: "Heal your hero for 3 and draw a card."),
+        Card (name: "Heracles's Leash",  type: .spell,   manaCost: 5, imageName: "spell_leash", description: "Take control of an enemy creature with 2 or less attack."),
+    ]
+
+    /// A shuffled deck, by default the starter deck. Each copy gets a new id so the two
+    /// players' cards can never be confused with each other.
+    static func newDeck (_ cards: [Card] = starterCards) -> [Card] {
+        cards.map { card in
             var c = card
             c.id = UUID ().uuidString
             return c

@@ -1,6 +1,6 @@
 # OLYMPUS 4.0 plan
 
-Status: approved 27 December 2026. Step 1 (cards) is built. The card tables show the final numbers.
+Status: approved 27 December 2026. Steps 1 (cards) and 2 (decks and XP) are built. The card tables show the final numbers.
 
 **The rule:** XP earns cards. Leagues depend only on online results. Boosters only speed up XP.
 

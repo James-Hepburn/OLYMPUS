@@ -155,17 +155,29 @@ def troy(im, r):
     ground(im,54,"54382c",r)
 def farm(im, r):       gradient(im, ["5aa0d8","a8d8f0","f4f0c8"]); ridge(im,42,6,"7ab05a",r,12,"98c870"); ground(im,50,"8a5a3a",r); cloud(im,38,12,18,"ffffff")
 
+def snow(im, r):       gradient(im, ["4a6a9c","9cc0e0","e8f4ff"]); ridge(im,42,20,"7a92b8",r,12,"ffffff"); ground(im,50,"dfeaf6",r); stars(im,50,r,50,"ffffff")
+
 CARDS = {
     "zeus": storm, "poseidon": sea, "ares": battlefield, "athena": temple, "hades": underworld, "apollo": sunrise,
-    "achilles": aegean, "odysseus": nightsea, "heracles": temple, "perseus": sky, "leonidas": battlefield, "medea": witchcraft,
+    "achilles": aegean, "odysseus": nightsea, "heracles": temple, "perseus": ruins, "leonidas": battlefield, "medea": witchcraft,
     "minotaur": labyrinth, "cerberus": underworld, "medusa": ruins, "hydra": swamp, "hydra_head": swamp, "cyclops": cave, "harpy": storm,
     "soldier": troy, "pig": farm,
     "spell_bolt": bolt, "spell_tide": nightsea, "spell_trojan": troy, "spell_oracle": oracle, "spell_fire": firelight,
     "spell_shield": sparta, "spell_circe": curse, "spell_sisyphus": mountain, "spell_necromancy": graveyard, "spell_blessing": holy,
+    # Drawn by draw_sprites.py
+    "hermes": sky, "artemis": nightsea, "hephaestus": firelight, "dionysus": farm, "hera": temple, "aphrodite": sea,
+    "atalanta": mountain, "theseus": labyrinth, "orpheus": underworld, "jason": aegean, "hector": troy, "ajax": battlefield,
+    "pegasus": sky, "centaur": farm, "griffin": mountain, "sphinx": sunrise, "chimera": firelight, "echidna": cave,
+    "shade": graveyard, "charon": underworld, "spell_styx": witchcraft, "fury": storm, "persephone": ruins, "thanatos": graveyard,
+    "siren": nightsea, "triton": sea, "spell_whirlpool": storm, "scylla": nightsea, "charybdis": storm, "cetus": sea,
+    "nemean_lion": cave, "spell_lair": swamp, "hind": sunrise, "boar": snow, "spell_alpheus": sky, "birds": swamp,
+    "bull": aegean, "mares": battlefield, "hippolyta": temple, "geryon": sparta, "spell_apple": holy, "spell_leash": underworld,
 }
 
 # These stand on the ground and get a shadow.
-GROUNDED = {"ares", "athena", "hades", "apollo", "heracles", "minotaur", "cerberus", "cyclops", "soldier", "pig", "spell_trojan"}
+GROUNDED = {"ares", "athena", "hades", "apollo", "heracles", "minotaur", "cerberus", "cyclops", "soldier", "pig", "spell_trojan",
+            "artemis", "hephaestus", "dionysus", "hera", "atalanta", "theseus", "orpheus", "jason", "hector", "ajax", "centaur", "griffin",
+            "chimera", "persephone", "nemean_lion", "hind", "boar", "bull", "mares", "hippolyta", "geryon"}
 
 # ---------------------------------------------------------------- sprites
 
@@ -296,6 +308,52 @@ def board():
     for x in (4, 142): column(im, x, 24, 150, "4c3448", 13)
     save_set("board_bg", im.resize((640, 1384), 0))
 
+def floor(im, y0, color, line):
+    """A tiled floor in perspective."""
+    d = ImageDraw.Draw(im); gradient(im, color, y0, 346); y, step = y0, 4.0
+    while y < 346: d.line([0, round(y), 160, round(y)], fill=rgb(line)); y += step; step *= 1.32
+    for k in range(-14, 15): d.line([80 + k * 9, y0, 80 + k * 34, 346], fill=rgb(line))
+
+def marble():
+    """Marble Hall: moonlit colonnade over a pale blue floor."""
+    r = random.Random(5); im = Image.new("RGB", (160, 346)); gradient(im, ["0e1a30","1c3450","34566e"], 0, 124); stars(im, 40, r, 60)
+    glow(im, 80, 40, 34, "cfe4ff", .55); ridge(im, 122, 14, "14283c", r, 11, "2a4a62")
+    floor(im, 120, ["38505f","2a3e50","1a2838"], "4c6878")
+    for x, y0, y1, w in ((34, 52, 128, 8), (118, 52, 128, 8), (2, 14, 160, 16), (142, 14, 160, 16)): column(im, x, y0, y1, "7c93a4", w)
+    save_set("board_marble", im.resize((640, 1384), 0))
+
+def summit():
+    """Summit of Olympus: a golden temple above a sea of clouds."""
+    r = random.Random(9); im = Image.new("RGB", (160, 346)); gradient(im, ["1a1240","4a2464","8c3c5c","c8703c"], 0, 130); stars(im, 60, r, 60)
+    rays(im, 80, 104, "ffd890", 14, .16); glow(im, 80, 104, 60, "ffd080", .5); temple_front(im, 80, 122, 64, "8a5428", "f4c468")
+    gradient(im, ["5c3050","3c2248","20143a"], 122, 346)
+    for i in range(46):
+        y = 122 + int((i / 46) ** 1.3 * 220); w = 26 + i; c = mix(rgb("a86a6a"), rgb("2c1c48"), min(1, i / 34))
+        cloud(im, r.randrange(-20, 160), y, w, "%02x%02x%02x" % c)
+    save_set("board_summit", im.resize((640, 1384), 0))
+
+def back(name, base, dark, trim, emblem):
+    """A card back, 34x51 pixels."""
+    im = Image.new("RGB", (34, 51), rgb(base)); d = ImageDraw.Draw(im)
+    for y in range(51):
+        for x in range(34):
+            if (x + y) % 6 == 0 or (x - y) % 6 == 0: im.putpixel((x, y), rgb(dark))
+    d.rectangle([0, 0, 33, 50], outline=rgb(dark)); d.rectangle([1, 1, 32, 49], outline=rgb(trim)); d.rectangle([3, 3, 30, 47], outline=mix(rgb(trim), rgb(base), .5))
+    for x, y in ((3, 3), (30, 3), (3, 47), (30, 47)): d.rectangle([x - 1, y - 1, x + 1, y + 1], fill=rgb(trim))
+    d.ellipse([7, 15, 26, 35], fill=rgb(dark), outline=rgb(trim)); emblem(d, rgb(trim)); save_set(name, im.resize((340, 510), 0))
+
+def bolt_emblem(d, c): d.polygon([(18, 18), (12, 26), (16, 26), (14, 32), (21, 23), (17, 23), (20, 18)], fill=c)
+def laurel_emblem(d, c):
+    """Two leafy branches, open at the top."""
+    for s in (-1, 1):
+        for deg in range(12, 150, 8):
+            a = math.radians(deg); d.point((round(16.5 + s * math.sin(a) * 6), round(25 + math.cos(a) * 6)), fill=c)
+        for deg in (30, 62, 94, 126):
+            a = math.radians(deg)
+            for rad in (4.6, 7.4):
+                x, y = round(16.5 + s * math.sin(a + .12) * rad), round(25 + math.cos(a + .12) * rad)
+                d.line([x, y, x, y - 1], fill=c)
+
 def icon():
     """A gold laurel around Zeus's bolt. 64x64 pixels, drawn at 16x."""
     def art(bg):
@@ -334,4 +392,5 @@ def icon():
 
 if __name__ == "__main__":
     for name, scene in CARDS.items(): card(name, scene)
-    menu(); board(); icon()
+    menu(); board(); marble(); summit(); icon()
+    back("back_classic", "4a1a5c", "2c0e3c", "d8a040", bolt_emblem); back("back_laurel", "1c5a44", "0e3428", "ffd24a", laurel_emblem)

@@ -28,7 +28,7 @@ protocol MatchLink: AnyObject {
 /// Everything the two devices say to each other.
 nonisolated enum Message: Codable {
     /// Sent until the match starts. The lower id deals.
-    case hello (id: String, version: Int)
+    case hello (id: String, version: Int, deck: [String], back: String)
     case match (Match)
     case forfeit (Side)
 
@@ -96,6 +96,11 @@ final class MultiplayerManager: ObservableObject {
     private(set) var latest: Match?
     var opponentName: String? { link?.opponentName }
 
+    /// The names of the cards this player brings.
+    private let deck: [String]
+    private let back: String
+    /// The card back the opponent chose.
+    private(set) var opponentBack = Look.standard (.back).id
     private let makeLink: @MainActor () -> MatchLink
     private let timing: Timing
     private var link: MatchLink?
@@ -110,7 +115,9 @@ final class MultiplayerManager: ObservableObject {
     /// This player left the app during the current interruption.
     private var didLeaveApp = false
 
-    init (timing: Timing = Timing (), makeLink: @escaping @MainActor () -> MatchLink) {
+    init (deck: [String] = Deck.starter.cards, back: String = Look.standard (.back).id, timing: Timing = Timing (), makeLink: @escaping @MainActor () -> MatchLink) {
+        self.deck = deck
+        self.back = back
         self.timing = timing
         self.makeLink = makeLink
     }
@@ -237,7 +244,7 @@ final class MultiplayerManager: ObservableObject {
         helloTask = Task { [weak self] in
             for _ in 0..<tries {
                 guard !Task.isCancelled, let self, self.latest == nil else { return }
-                self.post (.hello (id: self.myID, version: Match.version))
+                self.post (.hello (id: self.myID, version: Match.version, deck: self.deck, back: self.back))
                 try? await Task.sleep (for: .seconds (pause))
             }
             guard !Task.isCancelled, let self, self.latest == nil else { return }
@@ -264,13 +271,14 @@ final class MultiplayerManager: ObservableObject {
 
     private func receive (_ message: Message) {
         switch message {
-        case .hello (let id, let version):
+        case .hello (let id, let version, let theirDeck, let theirBack):
+            if Look.named (theirBack)?.kind == .back { opponentBack = theirBack }
             guard version == Match.version, id != myID else { return }
             if latest != nil {
                 // Our opening deal went missing.
                 if latest?.sequence == 0 && mySide == .one { sendLatest () }
             } else if myID < id {
-                begin (Match (first: Bool.random () ? .one : .two), side: .one)
+                begin (Match (first: Bool.random () ? .one : .two, decks: (Deck.deal (deck), Deck.deal (theirDeck))), side: .one)
                 sendLatest ()
             }
         case .match (let match):

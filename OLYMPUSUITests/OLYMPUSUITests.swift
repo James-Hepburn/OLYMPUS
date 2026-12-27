@@ -9,12 +9,11 @@ final class OLYMPUSUITests: XCTestCase {
         app = XCUIApplication ()
     }
 
-    private func launch (played: Int = 0) {
-        // Launch arguments override saved settings, so every run starts the same way.
-        app.launchArguments = ["-stats.wins", "\(played)", "-stats.losses", "0", "-stats.streak", "0", "-stats.bestStreak", "0",
-                               "-hasSeenGuide", played > 0 ? "YES" : "NO"]
+    /// Starts with a set amount of XP that isn't saved, so every run is the same.
+    private func launch (xp: Int = 0, demo: String? = nil, boost: Bool = false) {
+        app.launchArguments = ["-testXP", "\(xp)", "-testBoost", boost ? "YES" : "NO", "-hasSeenGuide", xp > 0 ? "YES" : "NO"] + (demo.map { ["-demo", $0] } ?? [])
         app.launch ()
-        XCTAssertTrue (app.buttons ["Play"].waitForExistence (timeout: 15))
+        if demo == nil { XCTAssertTrue (app.buttons ["Play"].waitForExistence (timeout: 15)) }
     }
 
     private func shot (_ name: String) {
@@ -79,7 +78,7 @@ final class OLYMPUSUITests: XCTestCase {
     }
 
     func testMenus () {
-        launch (played: 3)
+        launch (xp: 1500)
         shot ("menu")
         app.buttons ["Play"].tap ()
         XCTAssertTrue (app.staticTexts ["Choose your opponent"].waitForExistence (timeout: 5)); shot ("difficulty")
@@ -90,5 +89,63 @@ final class OLYMPUSUITests: XCTestCase {
         app.buttons ["Play Online"].tap ()
         XCTAssertTrue (app.buttons ["Back"].waitForExistence (timeout: 5))
         sleep (6); shot ("online")
+    }
+
+    func testCollection () {
+        launch (xp: 1500)
+        app.buttons ["Cards & Decks"].tap ()
+        XCTAssertTrue (item ("Zeus. ").exists); shot ("cards 1")
+        for i in 2...4 { app.swipeUp (velocity: .fast); app.swipeUp (velocity: .fast); sleep (1); shot ("cards \(i)") }
+        let geryon = app.descendants (matching: .any).matching (NSPredicate (format: "label BEGINSWITH 'Geryon. '")).firstMatch
+        for _ in 0..<12 where !(geryon.exists && geryon.isHittable) { app.swipeUp () }
+        geryon.tap (); sleep (1); shot ("card detail")
+    }
+
+    func testDecks () {
+        launch (xp: 1500)
+        app.buttons ["Cards & Decks"].tap ()
+        app.buttons ["Decks"].tap ()
+        app.buttons ["New Deck"].tap ()
+        XCTAssertTrue (app.staticTexts ["Ready to play"].waitForExistence (timeout: 5)); shot ("deck 1")
+        item ("Harpy. ").tap ()
+        XCTAssertTrue (app.staticTexts ["Add 1 more."].waitForExistence (timeout: 5)); shot ("deck 2")
+        app.buttons ["More"].tap (); app.buttons ["Take Out All Cards"].tap ()
+        XCTAssertTrue (app.staticTexts ["Add 28 more."].waitForExistence (timeout: 5))
+        item ("Centaur. ").tap ()
+        app.buttons ["Auto-fill"].tap ()
+        XCTAssertTrue (app.staticTexts ["Ready to play"].waitForExistence (timeout: 5)); shot ("deck 3")
+        app.navigationBars.buttons.firstMatch.tap ()
+        item ("Deck 1").tap (); sleep (1); shot ("deck 4")
+        XCTAssertTrue (app.staticTexts ["In use"].exists)
+        app.buttons ["Edit Deck 1"].tap (); app.buttons ["More"].tap (); app.buttons ["Delete Deck"].tap (); app.buttons ["Delete"].tap ()
+        XCTAssertTrue (app.buttons ["New Deck"].waitForExistence (timeout: 5))
+        XCTAssertFalse (app.buttons ["Edit Deck 1"].exists); shot ("deck 5")
+    }
+
+    func testLevels () {
+        launch (xp: 9400)
+        shot ("level menu")
+        item ("Level 40, Titan").tap ()
+        XCTAssertTrue (app.buttons ["Use a booster"].waitForExistence (timeout: 5)); shot ("level 1")
+        app.buttons ["Use a booster"].tap ()
+        XCTAssertTrue (item ("Double XP for your next 5 wins").exists)
+        item ("Laurel, Tap to use").tap ()
+        item ("Summit, Tap to use").tap (); app.swipeUp (velocity: .slow); sleep (1); shot ("level 2")
+        item ("Heroic Gold, Tap to use").tap (); sleep (1); shot ("level 3")
+        XCTAssertTrue (item ("Heroic Gold, In use").exists)
+        app.swipeUp (); sleep (1); shot ("level 4")
+        app.navigationBars.buttons.firstMatch.tap ()
+        app.buttons ["Play"].tap (); item ("Mortal").tap ()
+        XCTAssertTrue (app.buttons ["Quit match"].waitForExistence (timeout: 8)); sleep (3); shot ("looks in a match")
+    }
+
+    /// Wins posed matches, to see what levelling up looks like.
+    func testRewards () {
+        for (xp, name) in [(515, "two levels"), (390, "title"), (1050, "look"), (650, "no level")] {
+            launch (xp: xp, demo: "win", boost: xp == 515)
+            item ("Zeus, attack").tap (); item ("The God. Health").tap ()
+            XCTAssertTrue (app.staticTexts ["VICTORY"].waitForExistence (timeout: 10)); sleep (1); shot ("reward \(name)")
+            XCTAssertTrue (app.staticTexts [xp == 515 ? "+180 XP  (doubled)" : "+90 XP"].exists)
+        }
     }
 }

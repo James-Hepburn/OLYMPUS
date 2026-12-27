@@ -10,7 +10,7 @@ final class StoreScreenshots: XCTestCase {
     }
 
     private func launch (_ arguments: String...) {
-        app.launchArguments = arguments + ["-stats.wins", "14", "-stats.losses", "5", "-stats.streak", "4", "-stats.bestStreak", "6", "-hasSeenGuide", "YES"]
+        app.launchArguments = arguments + ["-testXP", "1500", "-hasSeenGuide", "YES"]
         app.launch ()
     }
 
@@ -39,7 +39,7 @@ final class StoreScreenshots: XCTestCase {
 
     func testMenus () {
         launch ()
-        tap ("Card Collection"); shot ("3 cards")
+        tap ("Cards & Decks"); shot ("3 cards")
         launch ()
         tap ("Play"); shot ("4 opponents")
         launch ()

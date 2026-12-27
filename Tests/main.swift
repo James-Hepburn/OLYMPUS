@@ -62,10 +62,10 @@ func testRules () {
     do { // Fire ends with the turn, Sparta stays, neither survives death
         var m = setup (mine: ["Cyclops"], theirs: ["Medusa"], hand: ["Prometheus's Fire", "Shield of Sparta"])
         let id = m.id (.one, "Cyclops")
-        expect (m.cast ("Prometheus's Fire", at: .creature (id)) && m.one.attack (at: 0) == 5, "fire +2")
+        expect (m.cast ("Prometheus's Fire", at: .creature (id)) && m.attack (.one, at: 0) == 5, "fire +2")
         expect (m.cast ("Shield of Sparta", at: .creature (id)) && m.one.board [0].currentHealth == 5, "sparta +3")
         var n = m; n.apply (.endTurn)
-        expect (n.one.attack (at: 0) == 3 && n.one.board [0].currentHealth == 5, "fire expires, sparta stays")
+        expect (n.attack (.one, at: 0) == 3 && n.one.board [0].currentHealth == 5, "fire expires, sparta stays")
         expect (m.strike ("Cyclops", "Medusa"), "attack medusa")
         expect (m.one.board.isEmpty && m.two.board.isEmpty, "medusa kills attacker, 5 damage kills medusa")
         let dead = m.one.discard.first { $0.name == "Cyclops" }!
@@ -73,9 +73,9 @@ func testRules () {
     }
     do { // Ares aura follows Ares
         var m = setup (mine: ["Cyclops"], theirs: ["Medusa"], hand: ["Ares"])
-        expect (m.cast ("Ares") && m.one.attack (at: 0) == 4 && m.one.attack (at: 1) == 6, "ares buffs others only")
+        expect (m.cast ("Ares") && m.attack (.one, at: 0) == 4 && m.attack (.one, at: 1) == 6, "ares buffs others only")
         m.one.board [1].canAttack = true
-        expect (m.strike ("Ares", "Medusa") && m.one.attack (at: 0) == 3, "aura ends when ares dies")
+        expect (m.strike ("Ares", "Medusa") && m.attack (.one, at: 0) == 3, "aura ends when ares dies")
     }
     do { // Heracles kills through the normal death path and exists once
         var m = setup (mine: ["Hades"], theirs: ["Hydra"], hand: ["Heracles"])
@@ -145,20 +145,125 @@ func testRules () {
     }
 }
 
+/// One check or more for every card added in 4.0.
+func testNewCards () {
+    expect (Card.allCards.count == 70 && Set (Card.allCards.map (\.name)).count == 70, "70 different cards")
+    expect (Card.starterCards.count == 28 && Card.levelCards.count == 30 && Card.labourCards.count == 12, "28 + 30 + 12")
+    func creature (_ m: Match, _ side: Side, _ name: String) -> Card? { m [side].board.first { $0.name == name } }
+    func at (_ m: Match, _ name: String) -> Target { .creature (m.id (.two, name)) }
+
+    do { // Drawing: Hermes, Hind, Golden Apple, Jason
+        var m = setup (mine: ["Perseus", "Medea", "Achilles"], hand: ["Hermes", "Ceryneian Hind", "Golden Apple", "Jason"], mana: 20)
+        expect (m.cast ("Hermes") && m.one.hand.count == 4, "hermes draws"); expect (m.cast ("Ceryneian Hind") && m.one.hand.count == 4, "hind draws")
+        expect (m.cast ("Golden Apple") && m.one.hand.count == 4 && m.one.health == 33, "apple heals and draws")
+        expect (m.cast ("Jason") && m.one.hand.count == 5, "jason draws at most 2")
+    }
+    do { // Artemis, Thanatos, Siren, Chimera
+        var m = setup (theirs: ["Medusa", "Zeus"], hand: ["Artemis", "Thanatos", "Siren"], mana: 20)
+        expect (!m.cast ("Artemis"), "artemis needs a target")
+        expect (m.cast ("Artemis", at: at (m, "Medusa")) && creature (m, .two, "Medusa")?.damage == 3, "artemis hits")
+        expect (m.cast ("Siren", at: at (m, "Zeus")) && creature (m, .two, "Zeus")!.isBurdened, "siren sings")
+        expect (m.cast ("Thanatos", at: at (m, "Zeus")) && m.names (.two) == ["Medusa"], "thanatos kills")
+        var n = setup (hand: ["Thanatos", "Chimera"], mana: 20); expect (n.cast ("Thanatos") && n.cast ("Chimera"), "no target needed on an empty board")
+        var c = setup (theirs: ["Cyclops"], hand: ["Chimera"]); expect (c.cast ("Chimera") && c.two.board.isEmpty, "chimera burns")
+    }
+    do { // Dionysus, Whirlpool, River Alpheus
+        var m = setup (mine: ["Harpy"], theirs: ["Cyclops"], hand: ["Dionysus", "River Alpheus"], mana: 20); let deck = m.two.deck.count
+        expect (m.cast ("Dionysus") && m.two.board.isEmpty && m.two.deck.count == deck + 1, "dionysus shuffles away")
+        m.two.board = [card ("Hydra"), Card.pig (), card ("Nemean Lion")]; let hand = m.two.hand.count
+        expect (m.cast ("River Alpheus") && m.names (.two) == ["Nemean Lion"] && m.one.board.isEmpty, "alpheus washes all but the lion")
+        expect (m.two.hand.count == hand + 1 && m.one.hand.count == 2, "tokens vanish, cards go home")
+        var w = setup (theirs: ["Zeus"], hand: ["Whirlpool"]); w.two.board [0].healthBonus = 3
+        expect (w.cast ("Whirlpool", at: at (w, "Zeus")) && w.two.hand.contains { $0.name == "Zeus" && $0.healthBonus == 0 }, "whirlpool returns a fresh card")
+    }
+    do { // Hera, Hephaestus, Aphrodite, Echidna
+        var m = setup (mine: ["Zeus", "Harpy"], theirs: ["Aphrodite"], hand: ["Hera", "Echidna"], mana: 20)
+        expect (m.attack (.one, at: 0) == 3 && m.attack (.one, at: 1) == 0, "aphrodite charms, never below 0")
+        expect (m.cast ("Hera") && m.one.board [0].currentHealth == 8 && m.one.board [1].currentHealth == 2 && m.one.board [2].currentHealth == 6, "hera blesses other gods")
+        expect (m.cast ("Echidna") && m.attack (.one, at: 1) == 1 && m.attack (.one, at: 0) == 3 && m.attack (.one, at: 3) == 2, "echidna helps other monsters")
+        var h = setup (mine: ["Hephaestus", "Harpy"]); h.apply (.endTurn); expect (h.one.board [1].currentHealth == 3 && h.one.board [0].currentHealth == 5, "hephaestus forges")
+    }
+    do { // Arriving ready
+        var m = setup (hand: ["Atalanta", "Pegasus", "Jason", "Hippolyta", "Theseus", "Centaur"], mana: 30)
+        expect (m.cast ("Atalanta") && m.cast ("Pegasus") && m.cast ("Jason") && m.one.board.map (\.canAttack) == [true, true, false], "atalanta and pegasus charge")
+        expect (m.cast ("Hippolyta") && m.cast ("Theseus") && m.cast ("Centaur") && m.one.board.suffix (3).map (\.canAttack) == [false, true, false], "hippolyta leads heroes only")
+    }
+    do { // Theseus, Hector, Griffin
+        var m = setup (mine: ["Theseus", "Griffin", "Cyclops"], theirs: ["Hector", "Minotaur", "Cetus"])
+        expect (!m.strike ("Cyclops", "Cetus") && m.strike ("Cyclops", "Hector"), "hector taunts")
+        expect (m.strike ("Griffin", "Cetus"), "griffin flies past")
+        expect (m.strike ("Theseus", "Minotaur") && creature (m, .two, "Minotaur") == nil, "theseus slays monsters")
+        var g = setup (mine: ["Theseus"], theirs: ["Zeus"]); expect (g.strike ("Theseus", "Zeus") && g.two.board [0].damage == 3, "but not gods")
+    }
+    do { // Orpheus, Persephone
+        var m = setup (hand: ["Orpheus"]); m.one.discard = [card ("Harpy"), card ("Zeus")]
+        expect (m.cast ("Orpheus", choice: m.one.discard [0].id) && m.one.hand.map (\.name) == ["Harpy"], "orpheus fetches")
+        var n = setup (hand: ["Orpheus"]); n.one.discard = [card ("Zeus")]; expect (n.cast ("Orpheus") && n.one.hand.isEmpty, "only small creatures")
+        var p = setup (mine: ["Persephone"]); p.one.discard = [card ("Zeus")]; p.apply (.endTurn); p.apply (.endTurn)
+        expect (p.one.hand.contains { $0.name == "Zeus" } && p.one.discard.isEmpty, "persephone returns the dead")
+    }
+    do { // Sphinx, Triton, Nemean Lion
+        var m = setup (mine: ["Triton"], theirs: ["Sphinx", "Nemean Lion"], hand: ["Lightning Bolt", "Poseidon's Tide"], mana: 7)
+        expect (!m.cast ("Lightning Bolt", at: at (m, "Nemean Lion")), "the lion can't be targeted")
+        expect (m.cast ("Lightning Bolt", at: .hero) && m.two.health == 26 && m.one.mana == 4, "sphinx taxes, triton adds 1")
+        expect (m.cast ("Poseidon's Tide") && m.two.board.map (\.damage) == [3, 0], "tide misses the lion")
+        var l = setup (theirs: ["Nemean Lion"], hand: ["Poseidon's Tide", "Curse of Circe"]); expect (!l.cast ("Poseidon's Tide") && !l.cast ("Curse of Circe", at: at (l, "Nemean Lion")), "nothing to hit")
+    }
+    do { // Deaths: Shade, Charon, Fury, Styx, Geryon
+        var m = setup (mine: ["Shade", "Charon", "Fury"], theirs: ["Cetus"], hand: ["River Styx"])
+        expect (m.cast ("River Styx", at: .creature (m.id (.one, "Charon"))), "styx")
+        let hand = m.one.hand.count
+        expect (m.strike ("Shade", "Cetus") && m.one.hand.count == hand + 1 && m.one.health == 31 && m.attack (.one, at: 1) == 4, "shade draws, charon heals, fury grows")
+        expect (m.strike ("Charon", "Cetus") && creature (m, .one, "Charon")?.currentHealth == 1 && !creature (m, .one, "Charon")!.isDipped, "styx saves once")
+        var g = setup (mine: ["Geryon"], theirs: ["Medusa"])
+        expect (g.strike ("Geryon", "Medusa") && g.one.board.map (\.currentHealth) == [3] && g.one.discard.count == 1, "second body")
+        for size in [3, 2] { g.two.board = [card ("Medusa")]; g.one.board [0].canAttack = true; expect (g.one.board [0].attack == size && g.strike ("Geryon", "Medusa"), "body \(size)") }
+        expect (g.one.board.isEmpty && g.one.discard.count == 1, "three bodies, one card")
+    }
+    do { // Scylla, Charybdis, Bull, Mares
+        var m = setup (mine: ["Scylla", "Charybdis"], theirs: ["Minotaur", "Centaur"])
+        expect (m.strike ("Scylla", "Minotaur") && m.two.board.map (\.damage) == [3, 1], "scylla splashes")
+        m.apply (.endTurn); expect (m.names (.two) == ["Centaur"] && m.two.board [0].damage == 0, "charybdis finishes the wounded, others heal")
+        var b = setup (mine: ["Cretan Bull"]); b.apply (.endTurn); b.apply (.endTurn); expect (b.attack (.one, at: 0) == 4, "the bull grows")
+        var h = setup (mine: ["Mares of Diomedes"], theirs: ["Cyclops"]); expect (h.strike ("Mares of Diomedes", "Cyclops") && h.one.health == 32, "mares feed")
+    }
+    do { // Tokens and plain bodies
+        var m = setup (hand: ["Stymphalian Birds", "Hydra's Lair", "Ajax", "Cetus", "Erymanthian Boar"], mana: 30)
+        expect (m.cast ("Stymphalian Birds") && m.cast ("Hydra's Lair") && m.one.board.filter (\.isToken).count == 3 && m.one.board.count == 4, "birds and heads")
+        expect (m.cast ("Ajax") && m.cast ("Cetus") && m.cast ("Erymanthian Boar") && m.one.board.count == 7, "bodies")
+    }
+    do { // Leash
+        var m = setup (theirs: ["Medusa", "Zeus"], hand: ["Heracles's Leash", "River Alpheus"], mana: 20)
+        expect (!m.cast ("Heracles's Leash", at: at (m, "Zeus")) && m.cast ("Heracles's Leash", at: at (m, "Medusa")) && m.names (.one) == ["Medusa"] && !m.one.board [0].canAttack, "leash takes the weak")
+        var n = m; n.one.board [0].canAttack = true; n.two.board = [card ("Cetus"), card ("Medusa")]
+        expect (n.strike ("Medusa", "Medusa") && n.two.discard.contains { $0.name == "Medusa" && $0.owner == nil } && !n.one.discard.contains { $0.name == "Medusa" }, "stolen creatures die to their owner")
+        expect (m.cast ("River Alpheus") && m.two.hand.contains { $0.name == "Medusa" }, "or go home")
+    }
+}
+
 /// Random play: nothing may crash, duplicate, vanish, or offer an illegal move.
 func testInvariants () {
-    for _ in 0..<400 {
-        var m = Match (first: Bool.random () ? .one : .two)
+    for round in 0..<800 {
+        // Half with starter decks, half with 28 of all 70 cards.
+        func deck () -> [Card] { Card.newDeck (round % 2 == 0 ? Card.starterCards : Array (Card.allCards.shuffled ().prefix (28))) }
+        var m = Match (first: Bool.random () ? .one : .two, decks: (deck (), deck ()))
+        func owned () -> [Side: [String]] {
+            var cards: [Side: [String]] = [.one: [], .two: []]
+            for s in [Side.one, .two] { for c in m [s].hand + m [s].board + m [s].deck + m [s].discard where !c.isToken { cards [c.owner ?? s]!.append (c.name) } }
+            return cards.mapValues { $0.sorted () }
+        }
+        let dealt = owned ()
         for _ in 0..<600 where m.winner == nil {
             let action = m.legalActions ().randomElement ()!
             expect (m.apply (action), "legal action applies: \(action)")
             for s in [Side.one, .two] {
                 let p = m [s], all = p.hand + p.board + p.deck + p.discard
-                let real = all.filter { !$0.isToken }
-                expect (real.count == 28 && Set (real.map (\.name)).count == 28, "each player always owns the same 28 cards")
+                expect (Set (all.map (\.id)).count == all.count, "no card exists twice")
+                expect (!(p.hand + p.deck + p.discard).contains { $0 != $0.fresh () }, "cards off the board are reset")
                 expect (!(p.hand + p.deck + p.discard).contains (where: \.isToken), "tokens only on the board")
                 expect (p.mana >= 0 && p.board.count <= 7 && p.hand.count <= 10 && p.board.allSatisfy { $0.currentHealth > 0 }, "limits hold")
             }
+            expect (owned () == dealt, "each player always owns the same 28 cards")
         }
         let back = try! JSONDecoder ().decode (Match.self, from: JSONEncoder ().encode (m))
         expect (back == m, "match survives encoding")
@@ -184,6 +289,91 @@ func testGuide () {
         }
         expect (m.winner == .one, "the guide ends in victory")
     }
+}
+
+// MARK: Progress
+
+func testProgress () {
+    do { // The numbers promised in PLAN-4.0.md
+        expect (XP.total (for: 2) == 88 && XP.total (for: 40) == 9360, "level sizes")
+        expect ((1...40).allSatisfy { XP.level (for: XP.total (for: $0)) == $0 } && XP.level (for: 87) == 1 && XP.level (for: 99_999) == 40, "levels")
+        expect (XP.reward (won: true, against: .online, turns: 3, forfeited: true) == 0 && XP.reward (won: true, against: .online, turns: 4, forfeited: true) == 100, "early quits give nothing")
+        expect (XP.reward (won: false, against: .god, turns: 9, forfeited: true) == 0 && XP.reward (won: false, against: .god, turns: 9, forfeited: false) == 25, "quitting gives nothing")
+        let rewards = (2...40).compactMap (Reward.at), cards = rewards.compactMap { if case .card (let n) = $0 { return n }; return nil }
+        expect (rewards.count == 39 && Set (cards) == Set (Card.levelCards.map (\.name)) && cards.count == 30, "every level card is given once")
+        expect (rewards.allSatisfy { if case .look (let id) = $0 { return Look.named (id) != nil }; return true }, "looks exist")
+        expect (Set (Look.all.map (\.id)).count == Look.all.count, "look ids differ")
+    }
+    do { // Levels, titles, laurels
+        var p = Profile (); expect (p.level == 1 && p.title == "Mortal" && p.ownedCards.count == 28 && p.boosters == 0, "a new player")
+        p.add (XP.total (for: 40), to: .xp, device: "a"); expect (p.level == 40 && p.ownedCards.count == 58 && p.title == "Titan" && p.laurels == 0 && p.boosters == 8, "level 40")
+        p.add (1100, to: .xp, device: "a"); expect (p.laurels == 2 && p.step == (100, 500), "laurels")
+        expect (Look.all.allSatisfy (p.owns), "all level looks")
+    }
+    do { // Boosters
+        var p = Profile (); p.add (XP.total (for: 10), to: .xp, device: "a")
+        expect (p.boosters == 2 && p.useBooster (device: "a") && p.boosters == 1 && !p.useBooster (device: "a"), "one at a time")
+        expect (p.finish (won: false, xp: 25, device: "a") == 25 && p.boostedWinsLeft == 5, "losses don't use it up")
+        expect (p.finish (won: true, xp: 0, device: "a") == 0 && p.boostedWinsLeft == 5, "nor do wins without XP")
+        for _ in 0..<5 { expect (p.finish (won: true, xp: 40, device: "a") == 80, "double") }
+        expect (p.finish (won: true, xp: 40, device: "a") == 40 && p.boostedWinsLeft == 0 && p [.wins] == 7, "then back to normal")
+    }
+    do { // Two devices
+        var a = Profile (); a.add (100, to: .xp, device: "a"); a.save (Deck (id: 1, name: "Old", cards: [], edited: Date (timeIntervalSince1970: 1)))
+        var b = a; a.add (40, to: .xp, device: "a"); b.add (60, to: .xp, device: "b"); b.save (Deck (id: 1, name: "New", cards: [], edited: Date (timeIntervalSince1970: 2))); b.reach (streak: 4)
+        let m = a.merged (with: b)
+        expect (m.xp == 200 && m == b.merged (with: a) && m == m.merged (with: a) && m.decks.map (\.name) == ["New"] && m.bestStreak == 4, "nothing lost, order doesn't matter")
+        expect (try! JSONDecoder ().decode (Profile.self, from: JSONEncoder ().encode (m)) == m, "saves and loads")
+    }
+    do { // Decks
+        let starter = Set (Deck.starter.cards), all = Set (Card.allCards.map (\.name))
+        expect (Deck.starter.problem (owned: starter) == nil, "the starter deck is legal")
+        var d = Deck.starter; d.cards [0] = "Hera"; expect (d.problem (owned: starter) != nil && d.problem (owned: all) == nil, "must own the cards")
+        d.cards [10] = "Hermes"; expect (d.problem (owned: all) == "At most 6 gods.", "gods are limited")
+        d.cards.removeLast (); d.cards [10] = "Ajax"; expect (d.problem (owned: all) == "Add 1 more.", "28 cards")
+        expect (Deck.deal (["Zeus"]).count == 28 && Set (Deck.deal (Array (repeating: "Zeus", count: 28)).map (\.name)) == starter, "bad decks become the starter deck")
+        for _ in 0..<300 {
+            var f = Deck (id: 1, name: "", cards: Array (all.filter { Card.named ($0)!.type != .god }.shuffled ().prefix (Int.random (in: 0...20)))); let kept = f.cards
+            f.fill (from: all); expect (f.problem (owned: all) == nil && Array (f.cards.prefix (kept.count)) == kept, "auto-fill keeps your cards and is legal")
+            var s = Deck (id: 1, name: "", cards: []); s.fill (from: starter); expect (s.problem (owned: starter) == nil, "auto-fill works for a new player")
+            for level in [1, 12, 40] { for x in Difficulty.allCases { expect (Deck (id: 0, name: "", cards: Deck.opponent (x, playerLevel: level)).problem (owned: all) == nil, "opponents have legal decks") } }
+        }
+    }
+}
+
+// MARK: Player
+
+final class FakeCloud: CloudStore {
+    var saved: [String: Any] = [:]
+    func data (forKey key: String) -> Data? { saved [key] as? Data }
+    func set (_ value: Any?, forKey key: String) { saved [key] = value }
+    func synchronize () -> Bool { true }
+}
+
+func testPlayer () {
+    func storage () -> UserDefaults { let name = "olympus.test.\(UUID ().uuidString)"; let d = UserDefaults (suiteName: name)!; d.removePersistentDomain (forName: name); suites.append (name); return d }
+    var suites: [String] = []; defer { suites.forEach { UserDefaults ().removePersistentDomain (forName: $0) } }
+    let cloud = FakeCloud (), phone = storage (), tablet = storage ()
+    phone.set (100, forKey: "stats.wins"); phone.set (7, forKey: "stats.losses"); phone.set (3, forKey: "stats.streak"); phone.set (9, forKey: "stats.bestStreak")
+    var a = Player (defaults: phone, cloud: cloud)
+    expect (a.profile.level == 10 && a.played == 107 && a.streak == 3 && a.profile.bestStreak == 9, "the old record comes along")
+    a = Player (defaults: phone, cloud: cloud); expect (a.profile.xp == 1080 && a.played == 107, "only once")
+    let b = Player (defaults: tablet, cloud: cloud); expect (b.profile.level == 10 && b.streak == 0, "a new device catches up")
+    let gain = b.finish (won: true, xp: 90); expect (gain == Gain (xp: 90, isDoubled: false, from: 10, to: 10, laurels: 0), "a win")
+    expect (b.finish (won: true, xp: 90).rewards == [Reward.at (11)!], "a level")
+    _ = a.finish (won: false, xp: 25); expect (a.profile.xp == 1285 && a.streak == 0, "both devices count")
+    expect (Player (defaults: tablet, cloud: cloud).profile == a.profile, "and agree")
+
+    var deck = a.newDeck ()!; expect (deck.id == 1 && a.deck == .starter && a.decks.count == 1, "a new deck isn't used until chosen")
+    a.choose (deck); expect (a.deck.id == 1, "chosen"); deck.cards.removeLast (); a.save (deck); expect (a.deck == .starter, "unfinished decks aren't played")
+    a.delete (deck); expect (a.decks.isEmpty && Player (defaults: tablet, cloud: cloud).decks.isEmpty, "deleted everywhere")
+    for _ in 1...5 { expect (a.newDeck () != nil, "five slots") }; expect (a.newDeck () == nil, "only five")
+    a.choose (Look.named ("board_summit")!); expect (a.look (.board).id == "board_bg", "looks must be earned")
+    a.choose (Look.named ("back_laurel")!); expect (Player (defaults: phone, cloud: nil).look (.back).id == "back_laurel", "and are remembered")
+
+    cloud.saved ["profile"] = Data ("newer".utf8); _ = a.finish (won: true, xp: 40)
+    expect (cloud.data (forKey: "profile") == Data ("newer".utf8), "unreadable data is left alone")
+    expect ((try? JSONDecoder ().decode (Profile.self, from: Data ("{}".utf8))) == Profile (), "missing parts are fine")
 }
 
 // MARK: AI
@@ -338,7 +528,16 @@ func testAI () {
         d.manager.joinPrivate (code: "AB"); expect ({ if case .failed = d.manager.state { return true }; return false } (), "short code is refused")
         let codes = (0..<20_000).map { MultiplayerManager.group (for: "K\($0)") }
         expect (Set (codes).count == codes.count && codes.allSatisfy { $0 >= 1_000 && $0 < 2_147_483_647 }, "codes get their own groups")
-        expect (MultiplayerManager.group (for: "ABCDE") == 403688312, "groups are the same on every device")
+        expect (MultiplayerManager.group (for: "ABCDE") == 1857431001, "groups are the same on every device")
+    }
+    do { // Everyone brings their own deck, and a cheat gets the starter deck
+        let c = Center (); var mine = Deck (id: 1, name: "", cards: []); mine.fill (from: Set (Card.allCards.map (\.name)))
+        let links = (Link (c), Link (c)), cheat = Array (repeating: "Zeus", count: 28)
+        let a = MultiplayerManager (deck: mine.cards, timing: quick) { links.0 }, b = MultiplayerManager (deck: cheat, timing: quick) { links.1 }
+        a.findMatch (); b.findMatch (); await until ("matched") { a.state == .matched && b.state == .matched }
+        func names (_ m: MultiplayerManager) -> [String] { let p = a.latest! [m.mySide]; return (p.hand + p.deck).map (\.name).sorted () }
+        expect (names (a) == mine.cards.sorted () && names (b) == Deck.starter.cards.sorted (), "own decks online")
+        a.leave (); b.leave ()
     }
     do { // Quit
         let (a, b) = await matched (Center ())
@@ -377,6 +576,8 @@ func testAI () {
 
 let started = Date ()
 testRules (); print ("rules done")
+testNewCards (); print ("new cards done")
+testProgress (); testPlayer (); print ("progress done")
 testGuide (); print ("guide done")
 testInvariants (); print ("invariants done")
 testAI (); print ("ai done")

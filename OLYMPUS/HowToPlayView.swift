@@ -402,7 +402,7 @@ struct YourTurnSection: View {
 }
 
 // MARK: - TheDeckSection
-/// Describes the shared card pool — total card count, type distribution,
+/// Describes decks: their size, the starter deck, and how to build others,
 /// and a proportional bar chart visualising the breakdown.
 ///
 /// The bar chart uses `GeometryReader` to make each bar's filled width
@@ -431,15 +431,17 @@ struct TheDeckSection: View {
         VStack (alignment: .leading, spacing: 14) {
             SectionTitle (text: "The Deck")
 
-            RuleCard (icon: "rectangle.stack.fill", iconColor: .red,    title: "28 Cards Total",     bodyText: "Each player has their own shuffled deck with one copy of all 28 cards.")
-            RuleCard (icon: "shuffle",              iconColor: .orange, title: "Deck Composition",   bodyText: "6 monsters, 6 heroes, 6 gods, and 10 spells — enough variety without being overwhelming.")
+            RuleCard (icon: "rectangle.stack.fill", iconColor: .red,    title: "28 Cards",           bodyText: "Each player brings their own deck of 28 different cards. It can hold at most 6 gods.")
+            RuleCard (icon: "shuffle",              iconColor: .orange, title: "Starter Deck",       bodyText: "You begin with 6 monsters, 6 heroes, 6 gods and 10 spells.")
+            RuleCard (icon: "star.fill",            iconColor: Color.gold, title: "Earning Cards",  bodyText: "Finished matches give XP. Most new levels give a new card, and none can be bought.")
+            RuleCard (icon: "square.and.pencil",    iconColor: Color.mana, title: "Building Decks", bodyText: "Open Cards & Decks from the menu to build up to five decks and choose the one you play with.")
 
             // MARK: Bar Chart
             // Each bar's filled width is `(count / totalCards) * availableWidth`.
             // `GeometryReader` provides `availableWidth` at runtime so the chart
             // is fully responsive — no hardcoded point values.
             VStack (alignment: .leading, spacing: 10) {
-                Text ("Deck Breakdown")
+                Text ("Starter Deck Breakdown")
                     .font (.system (size: 15, weight: .bold))
                     .foregroundColor (.white)
 
