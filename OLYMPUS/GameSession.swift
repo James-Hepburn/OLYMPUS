@@ -240,7 +240,7 @@ final class GameSession: ObservableObject {
             else { refuse ("\(card.name) can't attack this turn.") }
         } else if let attackerID {
             if isTarget (card, side: side) { perform (.attack (attackerID: attackerID, target: .creature (card.id))) }
-            else { refuse ("The Minotaur must be attacked first.") }
+            else if let guardian = them.board.first (where: { isTarget ($0, side: side) }) { refuse ("\(guardian.name) must be attacked first.") }
         }
     }
 

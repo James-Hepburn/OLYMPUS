@@ -5,7 +5,7 @@ import SwiftUI
 /// The main menu.
 struct ContentView: View {
 
-    private enum Page: Hashable { case howToPlay, collection, level, labours, glory, shop }
+    private enum Page: Hashable { case howToPlay, collection, level, labours, glory }
 
     @State private var path: [Page] = []
     @State private var isChoosingDifficulty = false
@@ -14,7 +14,6 @@ struct ContentView: View {
     @State private var isGuided = false
     @State private var isShowingSettings = false
     @ObservedObject private var player = Player.shared
-    @ObservedObject private var store = Store.shared
     @AppStorage("hasSeenGuide") private var hasSeenGuide = false
 
     var body: some View {
@@ -55,14 +54,11 @@ struct ContentView: View {
                     .accessibilityLabel ("Settings")
             }
             .overlay (alignment: .topLeading) {
-                HStack (spacing: 10) {
-                    Button { path = [.glory] } label: { Image (systemName: "trophy.fill") }.accessibilityLabel ("Glory")
-                    if store.isOpen { Button { path = [.shop] } label: { Image (systemName: "bag.fill") }.accessibilityLabel ("Shop") }
-                }
-                .buttonStyle (OlympusButtonStyle (compact: true))
-                .padding ()
+                Button { path = [.glory] } label: { Image (systemName: "trophy.fill") }
+                    .buttonStyle (OlympusButtonStyle (compact: true))
+                    .padding ()
+                    .accessibilityLabel ("Glory")
             }
-            .onAppear { store.retry () }
             .toolbar (.hidden, for: .navigationBar)
             .navigationDestination (for: Page.self) { page in
                 switch page {
@@ -71,7 +67,6 @@ struct ContentView: View {
                 case .level:     LevelView ()
                 case .labours:   LaboursView ()
                 case .glory:     GloryView ()
-                case .shop:      ShopView ()
                 }
             }
         }
@@ -153,13 +148,17 @@ struct SettingsView: View {
             Form {
                 Toggle ("Sound effects", isOn: $sound)
                 Toggle ("Vibration", isOn: $haptics)
+                Section {
+                    Link ("Privacy Policy", destination: URL (string: "https://james-hepburn.github.io/olympus/privacy.html")!)
+                    Link ("Support", destination: URL (string: "https://james-hepburn.github.io/olympus/support.html")!)
+                }
             }
             .navigationTitle ("Settings")
             .navigationBarTitleDisplayMode (.inline)
             .toolbar { Button ("Done") { dismiss () } }
         }
         .tint (.orange)
-        .presentationDetents ([.height (240)])
+        .presentationDetents ([.height (380)])
         .preferredColorScheme (.dark)
     }
 }

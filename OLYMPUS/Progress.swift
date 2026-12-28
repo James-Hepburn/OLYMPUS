@@ -50,8 +50,6 @@ nonisolated struct Look: Identifiable, Equatable {
     let source: String
     /// Stars from the Labours needed for it, if that is how it's earned.
     var stars = 0
-    /// The shop's product it comes with, if it's sold.
-    var product: String?
 
     static let all: [Look] = [
         Look (id: "back_classic",   kind: .back,  name: "Classic",         source: ""),
@@ -63,9 +61,7 @@ nonisolated struct Look: Identifiable, Equatable {
         Look (id: "board_garden",   kind: .board, name: "Golden Garden",   source: "Earn 24 stars", stars: 24),
         Look (id: "frame_classic",  kind: .frame, name: "Classic",         source: ""),
         Look (id: "frame_heroic",   kind: .frame, name: "Heroic Gold",     source: "Reach level 30"),
-    ] + [(Shop.underworld, "underworld", "Underworld"), (Shop.sea, "sea", "Sunken Temple"), (Shop.golden, "golden", "Golden Age")].flatMap { product, id, name in
-        Kind.allCases.map { Look (id: "\($0.rawValue)_\(id)", kind: $0, name: name, source: "In the shop", product: product) }
-    }
+    ]
     static func named (_ id: String) -> Look? { all.first { $0.id == id } }
     /// What everyone starts with, and falls back to.
     static func standard (_ kind: Kind) -> Look { all.first { $0.kind == kind }! }
@@ -112,7 +108,7 @@ nonisolated struct Gain: Equatable {
     var laurels: Int
     /// The Labour's card and any looks its stars earned.
     var prizes: [Reward] = []
-    /// 2 with a booster or the Blessing, 3 with both.
+    /// 2 with a booster.
     var multiplier = 1
     /// League points gained or lost, in matches that count.
     var points: Int?
@@ -204,8 +200,6 @@ nonisolated struct Profile: Codable, Equatable {
     private var labours: [String: Int] = [:]
     /// The best league ever reached. Players never drop out of it.
     private var bestLeague = 0
-    /// Orders of boosters from the shop, by transaction, so none counts twice.
-    private var boosterOrders: Set<String> = []
     private(set) var decks: [Deck] = []
 
     init () {}
@@ -217,7 +211,6 @@ nonisolated struct Profile: Codable, Equatable {
         bestStreak = try c.decodeIfPresent (Int.self, forKey: .bestStreak) ?? 0
         labours = try c.decodeIfPresent ([String: Int].self, forKey: .labours) ?? [:]
         bestLeague = try c.decodeIfPresent (Int.self, forKey: .bestLeague) ?? 0
-        boosterOrders = try c.decodeIfPresent (Set<String>.self, forKey: .boosterOrders) ?? []
         decks = try c.decodeIfPresent ([Deck].self, forKey: .decks) ?? []
     }
 
@@ -237,7 +230,6 @@ nonisolated struct Profile: Codable, Equatable {
         all.bestStreak = max (bestStreak, other.bestStreak)
         all.labours.merge (other.labours, uniquingKeysWith: |)
         all.bestLeague = max (bestLeague, other.bestLeague)
-        all.boosterOrders.formUnion (other.boosterOrders)
         for deck in other.decks { all.save (deck) }
         return all
     }
@@ -285,7 +277,7 @@ nonisolated struct Profile: Codable, Equatable {
 
     // MARK: Boosters
 
-    var boosters: Int { max (0, (level < 2 ? 0 : (2...level).filter (Reward.givesBooster).count) + boosterOrders.count * Shop.boostersPerOrder - self [.boostersUsed]) }
+    var boosters: Int { max (0, (level < 2 ? 0 : (2...level).filter (Reward.givesBooster).count) - self [.boostersUsed]) }
     /// Wins left that give extra XP.
     var boostedWinsLeft: Int { max (0, self [.boostersUsed] * Profile.winsPerBooster - self [.boostedWins]) }
 
@@ -295,20 +287,13 @@ nonisolated struct Profile: Codable, Equatable {
         return true
     }
 
-    mutating func addBoosters (order: String) { boosterOrders.insert (order) }
-
     /// Records a finished match and returns the XP it gave.
-    /// - Parameters:
-    ///   - isPrize: a Labour's one-time XP, which nothing multiplies.
-    ///   - isBlessed: the player owns the Blessing of Athena.
-    mutating func finish (won: Bool, xp base: Int, isPrize: Bool = false, isBlessed: Bool = false, device: String) -> Int {
+    /// - Parameter isPrize: a Labour's one-time XP, which nothing multiplies.
+    mutating func finish (won: Bool, xp base: Int, isPrize: Bool = false, device: String) -> Int {
         add (1, to: won ? .wins : .losses, device: device)
-        var multiplier = isBlessed ? 2 : 1
-        if isPrize { multiplier = 1 }
-        else if won && base > 0 && boostedWinsLeft > 0 {
-            add (1, to: .boostedWins, device: device)
-            multiplier += 1
-        }
+        let isBoosted = won && !isPrize && base > 0 && boostedWinsLeft > 0
+        if isBoosted { add (1, to: .boostedWins, device: device) }
+        let multiplier = isBoosted ? 2 : 1
         add (base * multiplier, to: .xp, device: device)
         return base * multiplier
     }

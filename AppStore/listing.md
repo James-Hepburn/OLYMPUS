@@ -32,9 +32,6 @@ Play strangers online and rise from Bronze to Olympian, or send a friend a five-
 LEARN IN FOUR TURNS
 A guided first match teaches you the rules as you play.
 
-FAIR PLAY
-The shop sells faster XP and new looks. It never sells cards or ranks.
-
 Original pixel art. No ads. No notifications. Play the computer and the Labours offline.
 
 ## What's New

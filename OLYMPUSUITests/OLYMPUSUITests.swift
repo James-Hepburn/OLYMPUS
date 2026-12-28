@@ -1,4 +1,3 @@
-import StoreKitTest
 import XCTest
 
 /// Taps through the real app.
@@ -92,6 +91,31 @@ final class OLYMPUSUITests: XCTestCase {
         sleep (6); shot ("online")
     }
 
+    func testSettings () {
+        launch (xp: 1500)
+        XCTAssertFalse (app.buttons ["Shop"].exists)
+        app.buttons ["Settings"].tap ()
+        XCTAssertTrue (item ("Privacy Policy").waitForExistence (timeout: 5)); sleep (1); shot ("settings")
+        XCTAssertTrue (item ("Privacy Policy").isHittable && item ("Support").isHittable)
+        app.buttons ["Done"].tap ()
+    }
+
+    /// Only the iPad turns sideways.
+    func testLandscape () throws {
+        try XCTSkipUnless (UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch (xp: 1500, labours: 6); sleep (1); shot ("wide menu")
+        XCTAssertTrue (app.buttons ["Cards & Decks"].isHittable && app.buttons ["Glory"].isHittable)
+        item ("The Twelve Labours").tap (); sleep (1); shot ("wide labours")
+        app.navigationBars.buttons.firstMatch.tap ()
+        app.buttons ["Glory"].tap (); sleep (1); shot ("wide glory")
+        app.navigationBars.buttons.firstMatch.tap ()
+        app.buttons ["Play"].tap (); item ("Mortal").tap ()
+        XCTAssertTrue (app.buttons ["Quit match"].waitForExistence (timeout: 8)); sleep (3); shot ("wide match")
+        XCTAssertTrue (app.buttons ["End Turn"].isHittable && app.buttons ["Quit match"].isHittable)
+    }
+
     func testCollection () {
         launch (xp: 1500)
         app.buttons ["Cards & Decks"].tap ()
@@ -183,37 +207,5 @@ final class OLYMPUSUITests: XCTestCase {
         app.buttons ["Glory"].tap ()
         XCTAssertTrue (item ("Gold League, 300 points").exists); sleep (1); shot ("glory 1")
         app.swipeUp (); sleep (1); shot ("glory 2")
-        app.navigationBars.buttons.firstMatch.tap ()
-        XCTAssertFalse (app.buttons ["Shop"].exists, "no shop without the App Store")
-    }
-
-    func testShop () throws {
-        // The iOS 26.3 simulator ignores the test store and asks the real App Store instead.
-        guard #available (iOS 27.0, *) else { throw XCTSkip ("the test store needs iOS 27") }
-        let file = URL (fileURLWithPath: #filePath).deletingLastPathComponent ().deletingLastPathComponent ().appendingPathComponent ("OLYMPUS.storekit")
-        // The test store can only serve an app that is already installed.
-        launch (xp: 1500)
-        let session = try SKTestSession (contentsOf: file)
-        session.resetToDefaultState ()
-        session.clearTransactions ()
-        session.disableDialogs = true
-        defer { session.clearTransactions () }
-
-        launch (xp: 1500)
-        XCTAssertTrue (app.buttons ["Shop"].waitForExistence (timeout: 50)); shot ("shop menu")
-        app.buttons ["Shop"].tap ()
-        XCTAssertTrue (app.buttons ["Buy 3 Boosters for $0.99"].waitForExistence (timeout: 10)); sleep (1); shot ("shop 1")
-        app.swipeUp (); sleep (1); shot ("shop 2")
-        app.swipeDown ()
-        app.buttons ["Buy 3 Boosters for $0.99"].tap (); sleep (3)
-        app.buttons ["Buy Underworld Looks for $1.99"].tap ()
-        XCTAssertTrue (app.buttons ["Buy Underworld Looks for $1.99"].waitForNonExistence (timeout: 10))
-        XCTAssertFalse (app.buttons ["Buy Patron of Olympus for $7.99"].exists, "never sells the same thing twice")
-        app.buttons ["Buy Blessing of Athena for $4.99"].tap ()
-        XCTAssertTrue (app.buttons ["Buy 3 Boosters for $0.99"].waitForNonExistence (timeout: 10)); shot ("shop 3")
-        app.navigationBars.buttons.firstMatch.tap ()
-        item ("Level 12").tap ()
-        XCTAssertTrue (app.staticTexts ["Boosters: 5"].waitForExistence (timeout: 5)); shot ("shop 4")
-        app.swipeUp (velocity: .slow); sleep (1); shot ("shop 5")
     }
 }

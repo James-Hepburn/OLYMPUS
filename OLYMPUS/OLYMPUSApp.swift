@@ -20,7 +20,6 @@ struct OLYMPUSApp: App {
             .environment (\.hasGoldLabours, player.profile.stars == Labour.maxStars)
             .task {
                 if UserDefaults.standard.string (forKey: "testXP") == nil { GameCenter.shared.start () }
-                Store.shared.start ()
                 try? await Task.sleep (for: .seconds (1.4))
                 withAnimation (.easeInOut (duration: 0.4)) { isLoading = false }
             }

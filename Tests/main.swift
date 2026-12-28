@@ -308,7 +308,7 @@ func testProgress () {
         var p = Profile (); expect (p.level == 1 && p.title == "Mortal" && p.ownedCards.count == 28 && p.boosters == 0, "a new player")
         p.add (XP.total (for: 40), to: .xp, device: "a"); expect (p.level == 40 && p.ownedCards.count == 58 && p.title == "Titan" && p.laurels == 0 && p.boosters == 8, "level 40")
         p.add (1100, to: .xp, device: "a"); expect (p.laurels == 2 && p.step == (100, 500), "laurels")
-        expect (Look.all.allSatisfy { p.owns ($0) || $0.stars > 0 || $0.product != nil }, "all level looks")
+        expect (Look.all.allSatisfy { p.owns ($0) || $0.stars > 0 }, "all level looks")
     }
     do { // Boosters
         var p = Profile (); p.add (XP.total (for: 10), to: .xp, device: "a")
@@ -443,7 +443,7 @@ func testPlayer () {
     expect ((try? JSONDecoder ().decode (Profile.self, from: Data ("{}".utf8))) == Profile (), "missing parts are fine")
 }
 
-// MARK: Leagues, achievements, shop
+// MARK: Leagues and achievements
 
 func testLeagues () {
     do { // Points
@@ -475,18 +475,10 @@ func testLeagues () {
         p.startRanked (); let q = Player (defaults: d, cloud: nil); expect (q.profile.leaguePoints == 45 && q.streak == 0 && q.profile [.losses] == 1, "is a loss")
         expect (Player (defaults: d, cloud: nil).profile.leaguePoints == 45, "once")
     }
-    do { // Shop
-        expect (Shop.offers (bought: [], level: 1) == Shop.all, "everything")
-        expect (!Shop.offers (bought: [], level: 40).contains (Shop.boosters), "no boosters at level 40")
-        expect (Shop.offers (bought: [Shop.blessing], level: 5) == Shop.looks, "nothing that would do nothing")
-        expect (Shop.offers (bought: [Shop.sea], level: 5) == [Shop.boosters, Shop.blessing, Shop.underworld, Shop.golden], "no paying twice")
-        expect (Shop.offers (bought: [Shop.patron], level: 5).isEmpty, "the patron has it all")
-        let p = Player (defaults: nil, cloud: nil), look = Look.named ("board_sea")!; p.choose (look); expect (p.look (.board).id == "board_bg", "not yet bought")
-        p.setPurchases ([Shop.patron]); p.choose (look); expect (p.look (.board) == look && p.hasBlessing, "bought"); p.setPurchases ([]); expect (p.look (.board).id == "board_bg", "refunded")
-        p.addBoosters (order: "1"); p.addBoosters (order: "1"); expect (p.profile.boosters == 3, "an order counts once"); p.useBooster ()
-        expect (p.finish (Outcome (won: true, xp: 40)).xp == 80, "a booster doubles"); p.setPurchases ([Shop.blessing])
-        expect (p.finish (Outcome (won: true, xp: 40)).xp == 120 && p.finish (Outcome (won: false, xp: 25)).xp == 50, "with the Blessing it triples")
-        expect (p.finish (Outcome (won: true, xp: 125, labour: Labour.all [0], stars: 1, isPrize: true)).xp == 125 && p.profile.boostedWinsLeft == 3, "a Labour's prize is never multiplied")
+    do { // A Labour's prize is never doubled
+        let p = Player (defaults: nil, cloud: nil); for _ in 0..<20 { _ = p.finish (Outcome (won: true, xp: 40)) }; p.useBooster ()
+        expect (p.finish (Outcome (won: true, xp: 40)).xp == 80, "a booster doubles")
+        expect (p.finish (Outcome (won: true, xp: 125, labour: Labour.all [0], stars: 1, isPrize: true)).xp == 125 && p.profile.boostedWinsLeft == 4, "but not a prize")
     }
 }
 

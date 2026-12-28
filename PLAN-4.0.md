@@ -1,6 +1,6 @@
 # OLYMPUS 4.0 plan
 
-Status: approved 27 December 2026. All five steps are built. Online play, iCloud sync and real purchases still need testing on real devices. The card tables show the final numbers.
+Status: approved 27 December 2026. All five steps were built. On 28 December the shop was taken out of the first release and kept on the `shop` branch for a later update. The card tables show the final numbers.
 
 **The rule:** XP earns cards. Leagues depend only on online results. Boosters only speed up XP.
 

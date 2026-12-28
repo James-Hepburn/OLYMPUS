@@ -21,9 +21,6 @@ struct CardView: View {
     private var frameColors: [String]? {
         switch frame {
         case "frame_heroic":     return StuddedFrame.gold
-        case "frame_underworld": return ["F4A0FF", "7A1E9C", "D45CFF", "3A0F55"]
-        case "frame_sea":        return ["D8FFF6", "1F9AA8", "7FE8E0", "0E4C6A"]
-        case "frame_golden":     return ["FFFFFF", "E8D08A", "FFFBEA", "C89A3C"]
         default: return hasGoldLabours && !card.isToken && Labour.all.contains { $0.card.name == card.name } ? StuddedFrame.gold : nil
         }
     }

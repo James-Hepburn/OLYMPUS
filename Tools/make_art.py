@@ -365,40 +365,6 @@ def labours_map():
             else: d.polygon([(x, y), (x + 4, y), (x + 2, y - 7)], fill=rgb(r.choice(["b02a2a","d0452a","f59a3a"])))
     save_set("labours_map", im.resize((640, 2560), 0))
 
-def underworld_board():
-    """Underworld: the Styx under a violet glow."""
-    r = random.Random(31); im = Image.new("RGB", (160, 346)); gradient(im, ["08040f","1a0a2c","38124a"], 0, 126); glow(im, 80, 112, 62, "a040d8", .5)
-    d = ImageDraw.Draw(im)
-    for x in range(-6, 160, 11):
-        w, h = r.randrange(8, 14), r.randrange(14, 52); d.polygon([(x, 0), (x + w, 0), (x + w // 2, h)], fill=rgb("0c0616")); d.line([x, 0, x + w // 2, h], fill=rgb("2c1440"))
-    ridge(im, 126, 16, "0e0618", r, 9, "3c1858"); gradient(im, ["180c28","120820","0a0514"], 126, 346)
-    d.polygon([(74, 126), (86, 126), (120, 190), (60, 260), (110, 346), (10, 346), (28, 262), (92, 190)], fill=rgb("2a7a6a"))
-    for _ in range(90):
-        x, y = r.randrange(160), r.randrange(130, 346)
-        if im.getpixel((x, y)) == rgb("2a7a6a"): d.line([x, y, x + r.randrange(3, 8), y], fill=rgb(r.choice(["48b89a","1e5c52"])))
-    for x, y in ((14, 150), (140, 164), (128, 232), (150, 300)): d.rectangle([x, y - 12, x + 1, y], fill=rgb("3c2a4c")); glow(im, x, y - 14, 9, "c060ff", .9)
-    save_set("board_underworld", im.resize((640, 1384), 0))
-
-def sea_board():
-    """Sunken Temple: ruins on the sea floor, lit from above."""
-    r = random.Random(32); im = Image.new("RGB", (160, 346)); gradient(im, ["2c8ca8","1c6488","123f68"], 0, 130); rays(im, 80, -30, "b8f4ff", 16, .16)
-    temple_front(im, 80, 130, 56, "2c6a80", "68b4bc"); ridge(im, 132, 10, "123a54", r, 8, "2a6478"); gradient(im, ["1c5468","143c54","0c2438"], 132, 346)
-    d = ImageDraw.Draw(im)
-    for x, y0, y1, broken in ((8, 60, 176, True), (138, 34, 176, False)): column(im, x, y0, y1, "4c8c98", 13, broken)
-    for _ in range(26):
-        x, y, h = r.randrange(160), r.randrange(180, 346), r.randrange(8, 20)
-        for k in range(h): d.point([x + round(math.sin(k * .7)), y - k], fill=rgb("2c7a64"))
-    for _ in range(40): x, y = r.randrange(158), r.randrange(330); d.rectangle([x, y, x + r.randrange(2), y + 1], fill=rgb("7cc8d8"))
-    save_set("board_sea", im.resize((640, 1384), 0))
-
-def golden_board():
-    """Golden Age: a city of gold at sunrise."""
-    r = random.Random(33); im = Image.new("RGB", (160, 346)); gradient(im, ["5a2c2c","a85c2c","e8a840","ffe08a"], 0, 126); rays(im, 80, 120, "fff0b0", 14, .2); glow(im, 80, 120, 50, "fff4c0", .6)
-    for cx, w in ((30, 34), (130, 34), (80, 52)): temple_front(im, cx, 126, w, "9c5a20", "f8d060")
-    floor(im, 126, ["6e4424","4e2e1c","2e1a14"], "8c5c30")
-    for x in (2, 144): column(im, x, 14, 164, "b07c34", 14)
-    save_set("board_golden", im.resize((640, 1384), 0))
-
 def leagues():
     """Six shields, 32x32 pixels."""
     looks = [("a8683c","6c3c20","e0a070"),("a8b4c4","64708a","eef4ff"),("f0b830","a86c14","fff0a0"),("c0342c","701820","ffd24a"),("7a3cb8","421c70","e0b0ff"),("fff4d8","d8a030","ffffff")]
@@ -412,12 +378,6 @@ def leagues():
             for k in range(i + 1): y = 11 + k * 4 + (2 - i) * 2; d.line([(11, y + 2), (15, y), (16, y), (20, y + 2)], fill=ink, width=2)
         else: d.polygon([(18, 9), (11, 17), (15, 17), (13, 23), (20, 14), (16, 14), (19, 9)], fill=ink)
         save_set(f"league_{i}", im.resize((320, 320), 0))
-
-def boat_emblem(d, c): d.polygon([(10, 26), (23, 26), (21, 30), (12, 30)], fill=c); d.line([16, 17, 16, 26], fill=c); d.rectangle([13, 18, 16, 22], fill=rgb("48b89a"))
-def trident_emblem(d, c): d.line([16, 18, 16, 33], fill=c); d.line([12, 18, 12, 22], fill=c); d.line([20, 18, 20, 22], fill=c); d.line([12, 23, 20, 23], fill=c); d.line([15, 18, 17, 18], fill=c)
-def sun_emblem(d, c):
-    d.ellipse([12, 21, 21, 30], fill=c)
-    for k in range(8): a = k * math.pi / 4; d.line([16.5 + math.cos(a) * 6, 25.5 + math.sin(a) * 6, 16.5 + math.cos(a) * 8, 25.5 + math.sin(a) * 8], fill=c)
 
 def mix_hex(a, b, t): return "%02x%02x%02x" % mix(rgb(a), rgb(b), t)
 
@@ -488,5 +448,4 @@ if __name__ == "__main__":
     for name, scene in CARDS.items(): card(name, scene)
     menu(); board(); marble(); summit(); garden(); labours_map(); icon()
     back("back_classic", "4a1a5c", "2c0e3c", "d8a040", bolt_emblem); back("back_laurel", "1c5a44", "0e3428", "ffd24a", laurel_emblem); back("back_nemea", "8a3a1c", "4c1c10", "f0c060", lion_emblem)
-    underworld_board(); sea_board(); golden_board(); leagues()
-    back("back_underworld", "2a1040", "12061e", "c060ff", boat_emblem); back("back_sea", "14607c", "0a3450", "8cf0e4", trident_emblem); back("back_golden", "c8963c", "8a5a1c", "fff4d0", sun_emblem)
+    leagues()

@@ -38,7 +38,6 @@ struct LevelBar: View {
 /// What each level gives, the boosters, and the looks.
 struct LevelView: View {
     @ObservedObject private var player = Player.shared
-    @ObservedObject private var store = Store.shared
     @State private var inspected: Card?
 
     private var profile: Profile { player.profile }
@@ -79,8 +78,8 @@ struct LevelView: View {
             VStack (alignment: .leading, spacing: 2) {
                 Text ("Boosters: \(profile.boosters)").font (.headline)
                 Text (profile.boostedWinsLeft > 0
-                      ? "\(player.hasBlessing ? "Triple" : "Double") XP for your next \(profile.boostedWinsLeft == 1 ? "win" : "\(profile.boostedWinsLeft) wins")."
-                      : "Each one \(player.hasBlessing ? "triples" : "doubles") the XP of your next \(Profile.winsPerBooster) wins. You get one every fifth level.")
+                      ? "Double XP for your next \(profile.boostedWinsLeft == 1 ? "win" : "\(profile.boostedWinsLeft) wins")."
+                      : "Each one doubles the XP of your next \(Profile.winsPerBooster) wins. You get one every fifth level.")
                     .font (.footnote).foregroundStyle (.white.opacity (0.7))
             }
             Spacer (minLength: 0)
@@ -100,7 +99,7 @@ struct LevelView: View {
             heading (["back": "Card Back", "board": "Board", "frame": "Card Frame"] [kind.rawValue]!)
             ScrollView (.horizontal, showsIndicators: false) {
                 HStack (alignment: .top, spacing: 14) {
-                    ForEach (Look.all.filter { $0.kind == kind && ($0.product == nil || store.isOpen || player.owns ($0)) }) { look in
+                    ForEach (Look.all.filter { $0.kind == kind }) { look in
                         let isOwned = player.owns (look), isChosen = player.look (kind) == look
                         Button { player.choose (look) } label: {
                             VStack (spacing: 6) {

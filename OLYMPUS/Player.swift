@@ -40,8 +40,6 @@ final class Player: ObservableObject {
     /// Choices that stay on this device.
     private struct Local: Codable {
         var streak = 0, deck = 0, looks: [String: String] = [:]
-        /// What the App Store last said this player owns, so it works offline.
-        var purchases: Set<String>?
         /// A match that counts has started and not finished.
         var isRanked: Bool?
     }
@@ -158,7 +156,7 @@ final class Player: ObservableObject {
         let before = profile, won = outcome.won, labour = outcome.labour
         var prizes: [Reward] = []
         if let labour, won { prizes = profile.win (labour, stars: outcome.stars) }
-        let gained = profile.finish (won: won, xp: outcome.xp, isPrize: outcome.isPrize, isBlessed: hasBlessing, device: device)
+        let gained = profile.finish (won: won, xp: outcome.xp, isPrize: outcome.isPrize, device: device)
         let points = outcome.rival.map { profile.rank (won: won, against: $0, device: device) }
         local.isRanked = nil
         if won {
@@ -214,22 +212,9 @@ final class Player: ObservableObject {
         return new
     }
 
-    // MARK: Purchases
-
-    var purchases: Set<String> { Shop.expand (local.purchases ?? []) }
-    var hasBlessing: Bool { purchases.contains (Shop.blessing) }
-
-    func setPurchases (_ ids: Set<String>) {
-        guard ids != local.purchases ?? [] else { return }
-        local.purchases = ids
-        save ()
-    }
-
-    func addBoosters (order: String) { profile.addBoosters (order: order); save () }
-
     // MARK: Looks
 
-    func owns (_ look: Look) -> Bool { look.product.map (purchases.contains) ?? profile.owns (look) }
+    func owns (_ look: Look) -> Bool { profile.owns (look) }
 
     func look (_ kind: Look.Kind) -> Look {
         guard let look = local.looks [kind.rawValue].flatMap (Look.named), owns (look) else { return .standard (kind) }
