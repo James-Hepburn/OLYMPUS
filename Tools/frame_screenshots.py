@@ -12,10 +12,12 @@ SIZES = {"iphone": (1206, 2622), "ipad": (2064, 2752)}
 HEADLINES = {
     "1 battle": "Lead the gods\ninto battle",
     "2 spell": "Turn your enemies\ninto pigs",
-    "3 cards": "Gods, heroes\nand monsters",
-    "4 opponents": "Take on Mortal,\nHero or God",
-    "5 guide": "Learn to play\nin four turns",
-    "6 win": "Claim victory\non Olympus",
+    "3 labours": "Face the\nTwelve Labours",
+    "4 cards": "Earn 70 cards\nby playing",
+    "5 deck": "Build your\nown deck",
+    "6 leagues": "Climb six\nonline leagues",
+    "7 guide": "Learn to play\nin four turns",
+    "8 win": "Claim victory\non Olympus",
 }
 
 root = pathlib.Path(__file__).resolve().parent.parent

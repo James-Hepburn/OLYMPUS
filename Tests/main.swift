@@ -470,7 +470,7 @@ func testLeagues () {
         for _ in 0..<40 { _ = p.finish (Outcome (won: true, xp: 0, opponent: .online, rival: .olympian)) }; expect (Achievement.all.first { $0.id == "olympian" }!.isDone (p.profile), "olympian")
     }
     do { // Closing the app during a match that counts
-        let name = "olympus.test.ranked", d = UserDefaults (suiteName: name)!; d.removePersistentDomain (forName: name); defer { d.removePersistentDomain (forName: name) }
+        let name = "olympus.test.\(UUID ().uuidString)", d = UserDefaults (suiteName: name)!; d.removePersistentDomain (forName: name); defer { d.removePersistentDomain (forName: name) }
         let p = Player (defaults: d, cloud: nil); for _ in 0..<2 { _ = p.finish (Outcome (won: true, xp: 0, opponent: .online, rival: .bronze)) }
         p.startRanked (); let q = Player (defaults: d, cloud: nil); expect (q.profile.leaguePoints == 45 && q.streak == 0 && q.profile [.losses] == 1, "is a loss")
         expect (Player (defaults: d, cloud: nil).profile.leaguePoints == 45, "once")
@@ -522,7 +522,8 @@ func testAI () {
         expect (l.winner == .one, "clears the blocker, then takes lethal")
     }
     let heroRate = series (.hero, .mortal, games: 200)
-    let godRate = series (.god, .hero, games: 100)
+    // The God wins about 68%. With only 100 games, bad luck alone sometimes missed the mark.
+    let godRate = series (.god, .hero, games: 400)
     _ = series (.god, .god, games: 100)
     expect (heroRate > 0.6, "Hero beats Mortal"); expect (godRate > 0.55, "God beats Hero")
     let m = setup (mine: ["Zeus", "Harpy", "Cyclops", "Hydra"], theirs: ["Hades", "Harpy", "Cyclops", "Ares"], hand: ["Lightning Bolt", "Harpy", "Medea", "Prometheus's Fire", "Athena"])

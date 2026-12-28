@@ -10,7 +10,7 @@ final class StoreScreenshots: XCTestCase {
     }
 
     private func launch (_ arguments: String...) {
-        app.launchArguments = arguments + ["-testXP", "1500", "-hasSeenGuide", "YES"]
+        app.launchArguments = (arguments.contains ("-testXP") ? [] : ["-testXP", "1500"]) + arguments + ["-hasSeenGuide", "YES"]
         app.launch ()
     }
 
@@ -34,15 +34,18 @@ final class StoreScreenshots: XCTestCase {
         launch ("-demo", "spell")
         tap ("Curse of Circe. "); tap ("Curse of Circe. "); shot ("2 spell")
         launch ("-demo", "win")
-        tap ("Zeus, attack"); tap ("The God. Health"); sleep (2); shot ("6 win")
+        tap ("Zeus, attack"); tap ("The God. Health"); sleep (2); shot ("8 win")
     }
 
     func testMenus () {
+        launch ("-testLabours", "8")
+        tap ("The Twelve Labours"); shot ("3 labours")
+        launch ("-testXP", "5200", "-testLabours", "8")
+        tap ("Cards & Decks"); shot ("4 cards")
+        tap ("Decks"); tap ("New Deck"); shot ("5 deck")
+        launch ("-testLabours", "8", "-testRanked", "24")
+        tap ("Glory"); shot ("6 leagues")
         launch ()
-        tap ("Cards & Decks"); shot ("3 cards")
-        launch ()
-        tap ("Play"); shot ("4 opponents")
-        launch ()
-        tap ("How to Play"); tap ("Play the Guided Match"); shot ("5 guide")
+        tap ("How to Play"); tap ("Play the Guided Match"); shot ("7 guide")
     }
 }
